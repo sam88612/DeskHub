@@ -302,7 +302,7 @@ private fun DisplayAndLayoutSection(
     // 1. Live Mini StandBy Thumbnail Preview + Symmetric Left/Right Slot Pickers!
     SettingsCard(title = "iPhone StandBy 即時預覽與版面") {
         Text(
-            text = "手勢技巧：主頁「左右滑」切換雙欄 / 相簿 / 大時鐘；雙欄左右各自「上下滑」換卡片；全螢幕大時鐘「長按」直接進入換色換樣式！",
+            text = "手勢技巧：主頁「左右滑」切換雙欄 / 大時鐘；大時鐘「上下滑」可切換 5 款時鐘與電子相簿；長按即可直接進入換色換樣式！",
             fontSize = 11.sp,
             color = DeskColors.TextSecondary,
             lineHeight = 16.sp
@@ -310,6 +310,12 @@ private fun DisplayAndLayoutSection(
         Spacer(modifier = Modifier.height(10.dp))
 
         // Live mini phone preview frame
+        val effectiveMode = if (settings.displayMode == DisplayMode.SPLIT) DisplayMode.SPLIT else DisplayMode.CLOCK
+        val effectiveFullStyle = if (settings.displayMode == DisplayMode.PHOTO_FRAME) {
+            FullClockStyle.PHOTO_FRAME
+        } else {
+            settings.fullClockStyle
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -319,26 +325,27 @@ private fun DisplayAndLayoutSection(
                 .border(2.dp, Color(0xFF2B384F), RoundedCornerShape(22.dp))
                 .padding(8.dp)
         ) {
-            when (settings.displayMode) {
-                DisplayMode.CLOCK -> {
-                    FullScreenStandByClock(
-                        style = settings.fullClockStyle,
-                        theme = settings.clockTheme,
-                        isNightRedActive = false,
-                        use24Hour = settings.use24HourFormat,
-                        showNextAlarm = settings.showNextAlarmBadge,
-                        weather = weather
-                    )
-                }
-                DisplayMode.PHOTO_FRAME -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(Color(0xFF132035)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("全螢幕電子相簿預覽", fontSize = 13.sp, color = DeskColors.AccentBlue)
+            when (effectiveMode) {
+                DisplayMode.CLOCK, DisplayMode.PHOTO_FRAME -> {
+                    if (effectiveFullStyle == FullClockStyle.PHOTO_FRAME) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color(0xFF132035)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("全螢幕電子相簿預覽", fontSize = 13.sp, color = DeskColors.AccentBlue)
+                        }
+                    } else {
+                        FullScreenStandByClock(
+                            style = effectiveFullStyle,
+                            theme = settings.clockTheme,
+                            isNightRedActive = false,
+                            use24Hour = settings.use24HourFormat,
+                            showNextAlarm = settings.showNextAlarmBadge,
+                            weather = weather
+                        )
                     }
                 }
                 DisplayMode.SPLIT -> {
@@ -396,7 +403,7 @@ private fun DisplayAndLayoutSection(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text("主頁分頁（也可左右滑切換）", fontSize = 13.sp, color = DeskColors.TextSecondary)
-            if (settings.displayMode == DisplayMode.SPLIT) {
+            if (effectiveMode == DisplayMode.SPLIT) {
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
@@ -422,16 +429,15 @@ private fun DisplayAndLayoutSection(
             label = "",
             options = listOf(
                 DisplayMode.SPLIT to "雙欄（時鐘 + 資訊）",
-                DisplayMode.PHOTO_FRAME to "全螢幕相簿",
-                DisplayMode.CLOCK to "全螢幕大時鐘"
+                DisplayMode.CLOCK to "大時鐘（含相簿）"
             ),
-            selected = settings.displayMode,
+            selected = effectiveMode,
             onSelect = { m -> onUpdate { it.copy(displayMode = m) } }
         )
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        if (settings.displayMode == DisplayMode.SPLIT) {
+        if (effectiveMode == DisplayMode.SPLIT) {
             // Strictly non-overlapping: Clock side only picks Clocks (incl. Float Bubble), Info side only picks Info cards!
             val clockLabel = if (settings.swapSplitSides) "右側：時鐘樣式" else "左側：時鐘樣式"
             val infoLabel = if (settings.swapSplitSides) "左側：資訊卡片" else "右側：資訊卡片"
@@ -448,12 +454,12 @@ private fun DisplayAndLayoutSection(
                 selected = settings.splitInfoWidget,
                 onSelect = { w -> onUpdate { it.copy(splitInfoWidget = w) } }
             )
-        } else if (settings.displayMode == DisplayMode.CLOCK) {
+        } else {
             ChipSelectorRow(
-                label = "全螢幕大時鐘（5 款 iPhone 待機樣式）",
+                label = "全螢幕大時鐘（5 款 iPhone 時鐘 + 電子相簿）",
                 options = FullClockStyle.entries.map { it to it.label },
-                selected = settings.fullClockStyle,
-                onSelect = { st -> onUpdate { it.copy(fullClockStyle = st) } }
+                selected = effectiveFullStyle,
+                onSelect = { st -> onUpdate { it.copy(displayMode = DisplayMode.CLOCK, fullClockStyle = st) } }
             )
         }
 

@@ -196,8 +196,7 @@ fun StandBySquareAnalogSlotClock(
     modifier: Modifier = Modifier
 ) {
     val now = rememberCurrentDateTime()
-    val palette = remember(theme, isNightRed) { paletteFor(theme, isNightRed) }
-    StandBySquareAnalogClock(now = now, palette = palette, modifier = modifier)
+    StandBySquareAnalogClock(now = now, isNightRed = isNightRed, modifier = modifier)
 }
 
 @Composable
@@ -207,20 +206,23 @@ fun StandByRoundAnalogSlotClock(
     modifier: Modifier = Modifier
 ) {
     val now = rememberCurrentDateTime()
-    val palette = remember(theme, isNightRed) { paletteFor(theme, isNightRed) }
-    StandByRoundAnalogClock(now = now, palette = palette, modifier = modifier)
+    StandByRoundAnalogClock(now = now, isNightRed = isNightRed, modifier = modifier)
 }
 
 /**
  * Image 1, 3, 4 style: Apple StandBy Square Analog Clock — 60 ticks hugging a square frame,
  * crisp bold 12 / 3 / 6 / 9 numerals, thick rounded white hands, and vivid Apple Orange second hand.
+ * Always pure white by default (independent of external theme color), turning red only in Night Red mode.
  */
 @Composable
 internal fun StandBySquareAnalogClock(
     now: LocalDateTime,
-    palette: StandByPalette,
+    isNightRed: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val dialColor = if (isNightRed) Color(0xFFFF453A) else Color.White
+    val accentColor = if (isNightRed) Color(0xFFFF3B30) else Color(0xFFFF9500)
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
@@ -252,7 +254,7 @@ internal fun StandBySquareAnalogClock(
                 }
                 val innerDist = (edgeDist - tickLen).coerceAtLeast(half * 0.2f)
                 val strokeW = if (isHour) (half * 0.022f).coerceIn(1.8f, 5.5f) else (half * 0.013f).coerceIn(1.0f, 3.2f)
-                val tickColor = if (isHour) palette.gradientTop else palette.gradientTop.copy(alpha = 0.34f)
+                val tickColor = if (isHour) dialColor else dialColor.copy(alpha = 0.34f)
 
                 drawLine(
                     color = tickColor,
@@ -264,7 +266,7 @@ internal fun StandBySquareAnalogClock(
             }
 
             val numPaint = makeStandByDialNumeralPaint(
-                colorInt = palette.gradientTop.toArgb(),
+                colorInt = dialColor.toArgb(),
                 textSizePx = half * 0.33f
             )
             val fm = numPaint.fontMetrics
@@ -283,8 +285,8 @@ internal fun StandBySquareAnalogClock(
                 cx = cx,
                 cy = cy,
                 radius = half,
-                handColor = palette.gradientTop,
-                accentColor = palette.accent
+                handColor = dialColor,
+                accentColor = accentColor
             )
         }
     }
@@ -293,9 +295,12 @@ internal fun StandBySquareAnalogClock(
 @Composable
 internal fun StandByRoundAnalogClock(
     now: LocalDateTime,
-    palette: StandByPalette,
+    isNightRed: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val dialColor = if (isNightRed) Color(0xFFFF453A) else Color.White
+    val accentColor = if (isNightRed) Color(0xFFFF3B30) else Color(0xFFFF9500)
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
@@ -315,7 +320,7 @@ internal fun StandByRoundAnalogClock(
                 val outerR = radius * 0.96f
                 val innerR = if (isHour) radius * 0.87f else radius * 0.90f
                 val strokeW = if (isHour) (radius * 0.024f).coerceIn(1.8f, 5.5f) else (radius * 0.013f).coerceIn(1.0f, 3f)
-                val color = if (isHour) palette.gradientTop else palette.gradientTop.copy(alpha = 0.36f)
+                val color = if (isHour) dialColor else dialColor.copy(alpha = 0.36f)
                 drawLine(
                     color = color,
                     start = Offset(cx + (innerR * cos(angle)).toFloat(), cy + (innerR * sin(angle)).toFloat()),
@@ -326,7 +331,7 @@ internal fun StandByRoundAnalogClock(
             }
 
             val numPaint = makeStandByDialNumeralPaint(
-                colorInt = palette.gradientTop.toArgb(),
+                colorInt = dialColor.toArgb(),
                 textSizePx = radius * 0.24f
             )
             val fm = numPaint.fontMetrics
@@ -347,8 +352,8 @@ internal fun StandByRoundAnalogClock(
                 cx = cx,
                 cy = cy,
                 radius = radius,
-                handColor = palette.gradientTop,
-                accentColor = palette.accent
+                handColor = dialColor,
+                accentColor = accentColor
             )
         }
     }

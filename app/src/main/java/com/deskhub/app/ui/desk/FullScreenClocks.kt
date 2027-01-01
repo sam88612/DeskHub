@@ -89,12 +89,12 @@ fun SplitClockView(
         )
         SplitClockStyle.SQUARE_ANALOG -> StandBySquareAnalogClock(
             now = now,
-            palette = palette,
+            isNightRed = isNightRedActive,
             modifier = modifier
         )
         SplitClockStyle.ROUND_ANALOG -> StandByRoundAnalogClock(
             now = now,
-            palette = palette,
+            isNightRed = isNightRedActive,
             modifier = modifier
         )
         SplitClockStyle.DIGITAL_TALL -> CompactDigitalTallClock(
@@ -165,6 +165,9 @@ fun FullScreenStandByClock(
     use24Hour: Boolean,
     showNextAlarm: Boolean,
     weather: WeatherState,
+    photos: List<com.deskhub.app.photos.DeskPhoto> = emptyList(),
+    slideshowIntervalSec: Int = 15,
+    photoOverlayClock: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val now = rememberCurrentDateTime()
@@ -180,7 +183,6 @@ fun FullScreenStandByClock(
     when (style) {
         FullClockStyle.ANALOG_WIDE -> AnalogWideStandByClock(
             now = now,
-            palette = palette,
             isNightRed = isNightRedActive,
             modifier = modifier
         )
@@ -217,20 +219,28 @@ fun FullScreenStandByClock(
             isNightRed = isNightRedActive,
             modifier = modifier
         )
+        FullClockStyle.PHOTO_FRAME -> PhotoFrameView(
+            photos = photos,
+            intervalSeconds = slideshowIntervalSec,
+            showCornerClock = photoOverlayClock,
+            use24Hour = use24Hour,
+            modifier = modifier
+        )
     }
 }
 
 /**
  * Image 6 #1: Apple StandBy Full-Width Analog Clock — ticks hugging the wide rectangular bezel,
- * bold 12/3/6/9, red date badge inside right dial ("31 週日"), white hands, orange second hand.
+ * bold 12/3/6/9, red date badge inside right dial ("31 週日"), pure white hands/numerals by default, orange second hand.
  */
 @Composable
 private fun AnalogWideStandByClock(
     now: LocalDateTime,
-    palette: StandByPalette,
     isNightRed: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val dialColor = if (isNightRed) Color(0xFFFF453A) else Color.White
+    val accentColor = if (isNightRed) Color(0xFFFF3B30) else Color(0xFFFF9500)
     val shortDay = remember(now.toLocalDate()) {
         now.format(DateTimeFormatter.ofPattern("d E", Locale.TRADITIONAL_CHINESE))
             .replace("星期", "週")
@@ -269,7 +279,7 @@ private fun AnalogWideStandByClock(
                 }
                 val inner = (edgeDist - len).coerceAtLeast(minHalf * 0.25f)
                 val strokeW = if (isHour) 3.2.dp.toPx() else 1.4.dp.toPx()
-                val col = if (isHour) palette.gradientTop else palette.gradientTop.copy(alpha = 0.30f)
+                val col = if (isHour) dialColor else dialColor.copy(alpha = 0.30f)
 
                 drawLine(
                     color = col,
@@ -280,9 +290,9 @@ private fun AnalogWideStandByClock(
                 )
             }
 
-            // 12, 3, 6, 9 numerals (SF Pro Rounded-inspired)
+            // 12, 3, 6, 9 numerals (SF Pro Rounded-inspired, pure white by default)
             val numPaint = makeStandByDialNumeralPaint(
-                colorInt = palette.gradientTop.toArgb(),
+                colorInt = dialColor.toArgb(),
                 textSizePx = minHalf * 0.36f
             )
             val fm = numPaint.fontMetrics
@@ -290,7 +300,7 @@ private fun AnalogWideStandByClock(
 
             // Date label (e.g. "31 週日") on right inside the dial
             val datePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = (if (isNightRed) Color(0xFFFF453A) else Color(0xFFFF453A)).toArgb()
+                color = Color(0xFFFF453A).toArgb()
                 textSize = minHalf * 0.16f
                 textAlign = Paint.Align.CENTER
                 typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
@@ -310,8 +320,8 @@ private fun AnalogWideStandByClock(
                 cx = cx,
                 cy = cy,
                 radius = minHalf * 1.05f,
-                handColor = palette.gradientTop,
-                accentColor = palette.accent
+                handColor = dialColor,
+                accentColor = accentColor
             )
         }
     }
@@ -649,7 +659,7 @@ private fun FloatBubbleStandByClock(
             val roundStrokePx = fontSizePx * 0.115f
             val baseTypeface = Typeface.create("sans-serif", Typeface.BOLD)
 
-            fun makeBubblePaint(colorInt: Int, blendScreen: Boolean = false): Paint =
+            fun makeOpaqueBubblePaint(colorInt: Int): Paint =
                 Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = colorInt
                     textSize = fontSizePx
@@ -659,13 +669,20 @@ private fun FloatBubbleStandByClock(
                     strokeWidth = roundStrokePx
                     strokeJoin = Paint.Join.ROUND
                     strokeCap = Paint.Cap.ROUND
-                    if (blendScreen) {
-                        xfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
-                    }
                 }
 
-            val pDark = makeBubblePaint(palette.bubbleDark.copy(alpha = 0.74f).toArgb(), blendScreen = true)
-            val pLight = makeBubblePaint(palette.bubbleLight.copy(alpha = 0.84f).toArgb(), blendScreen = true)
+            val pDark = makeOpaqueBubblePaint(palette.bubbleDark.toArgb())
+            val pLight = makeOpaqueBubblePaint(palette.bubbleLight.toArgb())
+
+            // Per-digit layer paints: flatten each FILL_AND_STROKE digit at 100% alpha first,
+            // then composite cleanly onto the canvas so there is ZERO double-blended stroke halo!
+            val darkLayerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                alpha = 224
+            }
+            val lightLayerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                alpha = 224
+                xfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
+            }
 
             val fm = pDark.fontMetrics
             val baselineY = h / 2f - (fm.ascent + fm.descent) / 2f
@@ -673,68 +690,61 @@ private fun FloatBubbleStandByClock(
             val totalSpan = stepX * (digitCount - 1)
             val startX = w / 2f - totalSpan / 2f
 
-            data class BubbleDigit(val ch: String, val paint: Paint, val tilt: Float, val yShift: Float)
+            data class BubbleDigit(
+                val ch: String,
+                val paint: Paint,
+                val layerPaint: Paint,
+                val tilt: Float,
+                val yShift: Float
+            )
 
             val digits = mutableListOf<BubbleDigit>()
             if (hChars.size == 1) {
-                digits += BubbleDigit(hChars[0], pLight, -3.5f, 0f)
-                digits += BubbleDigit(m1, pDark, 2.5f, fontSizePx * 0.015f)
-                digits += BubbleDigit(m2, pLight, -2.0f, 0f)
+                digits += BubbleDigit(hChars[0], pLight, darkLayerPaint, -3.5f, 0f)
+                digits += BubbleDigit(m1, pDark, lightLayerPaint, 2.5f, fontSizePx * 0.015f)
+                digits += BubbleDigit(m2, pLight, lightLayerPaint, -2.0f, 0f)
             } else {
-                digits += BubbleDigit(hChars[0], pDark, -3.5f, 0f)
-                digits += BubbleDigit(hChars[1], pLight, 2.0f, fontSizePx * 0.012f)
-                digits += BubbleDigit(m1, pDark, -2.0f, fontSizePx * 0.015f)
-                digits += BubbleDigit(m2, pLight, 2.5f, 0f)
+                digits += BubbleDigit(hChars[0], pDark, darkLayerPaint, -3.5f, 0f)
+                digits += BubbleDigit(hChars[1], pLight, lightLayerPaint, 2.0f, fontSizePx * 0.012f)
+                digits += BubbleDigit(m1, pDark, darkLayerPaint, -2.0f, fontSizePx * 0.015f)
+                digits += BubbleDigit(m2, pLight, lightLayerPaint, 2.5f, 0f)
             }
 
             drawIntoCanvas { canvas ->
                 val nc = canvas.nativeCanvas
-                val saveLayer = nc.saveLayer(0f, 0f, w, h, null)
+                val masterLayer = nc.saveLayer(0f, 0f, w, h, null)
                 digits.forEachIndexed { idx, d ->
                     val cx = startX + idx * stepX
                     val cy = baselineY + d.yShift
+                    val digitLayer = nc.saveLayer(0f, 0f, w, h, d.layerPaint)
                     nc.save()
                     nc.scale(1.0f, stretchY, cx, h / 2f)
                     nc.rotate(d.tilt, cx, h / 2f)
                     nc.drawText(d.ch, cx, cy, d.paint)
                     nc.restore()
+                    nc.restoreToCount(digitLayer)
                 }
-                nc.restoreToCount(saveLayer)
+                nc.restoreToCount(masterLayer)
             }
 
-            // Translucent frosted-glass colon dots (letting underlying bubble digits softly show through)
+            // Soft translucent matte-glass colon dots (matching iPhone StandBy Float "15:06")
             val colonX = startX + (hChars.size - 0.50f) * stepX
-            val sphereR = (fontSizePx * 0.132f).coerceIn(10f, 50f)
+            val sphereR = (fontSizePx * 0.130f).coerceIn(10f, 48f)
             val dotOffsetY = fontSizePx * 0.24f
             val sphereColors = if (isNightRed) {
-                listOf(
-                    Color(0xB8FF8A80),
-                    Color(0x8CD32F2F),
-                    Color(0x667B1010)
-                )
+                listOf(Color(0xCCFF8A80), Color(0xB8C62828))
             } else {
-                listOf(
-                    Color(0xB8FFFFFF),
-                    Color(0x8CD8E0EA),
-                    Color(0x689BA7B8)
-                )
+                listOf(Color(0xD8D4DCE3), Color(0xC2AEB8C2))
             }
-            val rimColor = if (isNightRed) Color(0x45FF8A80) else Color(0x45FFFFFF)
             listOf(h / 2f - dotOffsetY, h / 2f + dotOffsetY).forEach { dotY ->
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = sphereColors,
-                        center = Offset(colonX - sphereR * 0.28f, dotY - sphereR * 0.28f),
+                        center = Offset(colonX - sphereR * 0.22f, dotY - sphereR * 0.22f),
                         radius = sphereR * 1.45f
                     ),
                     radius = sphereR,
                     center = Offset(colonX, dotY)
-                )
-                drawCircle(
-                    color = rimColor,
-                    radius = sphereR,
-                    center = Offset(colonX, dotY),
-                    style = Stroke(width = (sphereR * 0.06f).coerceIn(1f, 2.2f))
                 )
             }
         }
@@ -752,9 +762,9 @@ private fun FloatBubbleStandByClock(
 }
 
 /**
- * Custom uniform-stroke condensed rounded vector numerals (0-9 & ':') matching Apple StandBy's
- * SF Compact Rounded Digital clock ("1:34", "11:50") — equal vertical & horizontal stroke weights,
- * tall stadium proportions, smooth rounded arches, and crisp circular colon dots.
+ * Heavy bold condensed uniform-stroke vector numerals (0-9 & ':') matching Apple StandBy's
+ * SF Compact Heavy Digital clock ("1:34") — thick slab strokes, tight spacing, crisp flat-rounded
+ * terminals, and large solid circular colon dots.
  */
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawStandByTallDigitalTime(
     timeText: String,
@@ -763,24 +773,23 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawStandByTallDigi
     val chars = timeText.toCharArray()
     if (chars.isEmpty()) return
 
-    // Relative width units per character (digit = 1.0, '1' = 0.62, ':' = 0.42)
     fun charUnit(ch: Char): Float = when (ch) {
-        ':' -> 0.42f
-        '1' -> 0.62f
+        ':' -> 0.44f
+        '1' -> 0.64f
         else -> 1.0f
     }
 
-    val gapUnit = 0.24f
+    val gapUnit = 0.15f
     val totalUnits = chars.sumOf { charUnit(it).toDouble() }.toFloat() + gapUnit * (chars.size - 1)
 
-    // Target tall condensed aspect ratio: glyph height / glyph width ~= 2.55
+    // Heavy condensed aspect ratio matching Apple StandBy "1:34" (~2.32 height:width)
     val maxH = size.height * 0.90f
     val maxW = size.width * 0.96f
     val unitWFromWidth = maxW / totalUnits
-    val unitWFromHeight = maxH / 2.55f
+    val unitWFromHeight = maxH / 2.32f
     val unitW = min(unitWFromWidth, unitWFromHeight)
-    val glyphH = (unitW * 2.55f).coerceAtMost(maxH)
-    val strokeW = (unitW * 0.24f).coerceIn(5f, 38f)
+    val glyphH = (unitW * 2.32f).coerceAtMost(maxH)
+    val strokeW = (unitW * 0.30f).coerceIn(6f, 46f)
 
     val totalW = totalUnits * unitW
     var cursorX = (size.width - totalW) / 2f
@@ -788,7 +797,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawStandByTallDigi
 
     val strokeStyle = Stroke(
         width = strokeW,
-        cap = StrokeCap.Round,
+        cap = StrokeCap.Butt,
         join = androidx.compose.ui.graphics.StrokeJoin.Round
     )
 
@@ -796,9 +805,9 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawStandByTallDigi
         val cw = charUnit(ch) * unitW
         if (ch == ':') {
             val cx = cursorX + cw / 2f
-            val dotR = strokeW * 0.62f
-            drawCircle(color = color, radius = dotR, center = Offset(cx, topY + glyphH * 0.34f))
-            drawCircle(color = color, radius = dotR, center = Offset(cx, topY + glyphH * 0.66f))
+            val dotR = strokeW * 0.64f
+            drawCircle(color = color, radius = dotR, center = Offset(cx, topY + glyphH * 0.35f))
+            drawCircle(color = color, radius = dotR, center = Offset(cx, topY + glyphH * 0.65f))
         } else {
             drawStandByGlyph(
                 ch = ch,
@@ -826,7 +835,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawStandByGlyph(
     val right = left + w
     val bottom = top + h
     val midX = left + w * 0.5f
-    val midY = top + h * 0.5f
+    val midY = top + h * 0.48f
     val r = w * 0.48f
 
     when (ch) {
@@ -840,79 +849,81 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawStandByGlyph(
             )
         }
         '1' -> {
-            val stemX = left + w * 0.68f
+            // Bold angled top-left beak + thick vertical pillar (exact match to "1:34")
+            val stemX = left + w * 0.64f
             val p = Path().apply {
-                moveTo(left + w * 0.08f, top + h * 0.14f)
+                moveTo(left + w * 0.04f, top + h * 0.16f)
                 lineTo(stemX, top)
-                lineTo(stemX, bottom)
+                lineTo(stemX, bottom + stroke.width * 0.45f)
             }
             drawPath(p, color = color, style = stroke)
         }
         '2' -> {
             val p = Path().apply {
                 moveTo(left, top + r * 0.85f)
-                cubicTo(left, top - r * 0.15f, right, top - r * 0.15f, right, top + r * 0.90f)
-                cubicTo(right, top + h * 0.42f, left + w * 0.18f, top + h * 0.66f, left, bottom)
-                lineTo(right, bottom)
+                cubicTo(left, top - r * 0.12f, right, top - r * 0.12f, right, top + r * 0.88f)
+                cubicTo(right, top + h * 0.42f, left + w * 0.18f, top + h * 0.68f, left, bottom)
+                lineTo(right + stroke.width * 0.35f, bottom)
             }
             drawPath(p, color = color, style = stroke)
         }
         '3' -> {
+            // Heavy condensed "3" with tight inner bowls (matching "1:34")
             val p = Path().apply {
-                moveTo(left + w * 0.06f, top + r * 0.72f)
-                cubicTo(left + w * 0.06f, top - r * 0.12f, right, top - r * 0.12f, right, top + r * 0.82f)
-                cubicTo(right, midY - h * 0.05f, midX, midY, left + w * 0.36f, midY)
-                cubicTo(midX + w * 0.15f, midY, right, midY + h * 0.05f, right, bottom - r * 0.85f)
-                cubicTo(right, bottom + r * 0.14f, left, bottom + r * 0.14f, left, bottom - r * 0.76f)
+                moveTo(left + w * 0.04f, top + r * 0.82f)
+                cubicTo(left + w * 0.04f, top - r * 0.12f, right, top - r * 0.12f, right, top + r * 0.86f)
+                cubicTo(right, midY - h * 0.03f, midX + w * 0.05f, midY, left + w * 0.30f, midY)
+                cubicTo(midX + w * 0.12f, midY, right, midY + h * 0.03f, right, bottom - r * 0.88f)
+                cubicTo(right, bottom + r * 0.14f, left, bottom + r * 0.14f, left, bottom - r * 0.84f)
             }
             drawPath(p, color = color, style = stroke)
         }
         '4' -> {
-            val stemX = right - w * 0.16f
-            val barY = top + h * 0.67f
+            // Heavy bold "4" with thick diagonal, crossbar extending slightly right, and tall stem (matching "1:34")
+            val stemX = right - w * 0.14f
+            val barY = top + h * 0.69f
             val p = Path().apply {
-                moveTo(stemX, bottom)
+                moveTo(stemX, bottom + stroke.width * 0.45f)
                 lineTo(stemX, top)
                 lineTo(left, barY)
-                lineTo(right, barY)
+                lineTo(right + stroke.width * 0.30f, barY)
             }
             drawPath(p, color = color, style = stroke)
         }
         '5' -> {
-            val waistY = top + h * 0.43f
+            val waistY = top + h * 0.44f
             val p = Path().apply {
-                moveTo(right - w * 0.04f, top)
-                lineTo(left + w * 0.08f, top)
-                lineTo(left + w * 0.04f, waistY)
-                cubicTo(left + w * 0.25f, waistY - h * 0.06f, right, waistY - h * 0.02f, right, waistY + r * 0.95f)
-                lineTo(right, bottom - r * 0.85f)
-                cubicTo(right, bottom + r * 0.14f, left, bottom + r * 0.14f, left, bottom - r * 0.75f)
+                moveTo(right + stroke.width * 0.20f, top)
+                lineTo(left + w * 0.06f, top)
+                lineTo(left + w * 0.02f, waistY)
+                cubicTo(left + w * 0.24f, waistY - h * 0.06f, right, waistY - h * 0.02f, right, waistY + r * 0.95f)
+                lineTo(right, bottom - r * 0.86f)
+                cubicTo(right, bottom + r * 0.14f, left, bottom + r * 0.14f, left, bottom - r * 0.80f)
             }
             drawPath(p, color = color, style = stroke)
         }
         '6' -> {
             val loopTop = top + h * 0.44f
             val p = Path().apply {
-                moveTo(right - w * 0.06f, top + r * 0.65f)
-                cubicTo(right - w * 0.10f, top - r * 0.14f, left, top - r * 0.12f, left, top + r * 0.95f)
-                lineTo(left, bottom - r * 0.85f)
-                cubicTo(left, bottom + r * 0.14f, right, bottom + r * 0.14f, right, bottom - r * 0.85f)
-                lineTo(right, loopTop + r * 0.80f)
-                cubicTo(right, loopTop - r * 0.12f, left, loopTop - r * 0.12f, left, loopTop + r * 0.80f)
+                moveTo(right - w * 0.04f, top + r * 0.68f)
+                cubicTo(right - w * 0.08f, top - r * 0.14f, left, top - r * 0.12f, left, top + r * 0.95f)
+                lineTo(left, bottom - r * 0.86f)
+                cubicTo(left, bottom + r * 0.14f, right, bottom + r * 0.14f, right, bottom - r * 0.86f)
+                lineTo(right, loopTop + r * 0.82f)
+                cubicTo(right, loopTop - r * 0.12f, left, loopTop - r * 0.12f, left, loopTop + r * 0.82f)
             }
             drawPath(p, color = color, style = stroke)
         }
         '7' -> {
             val p = Path().apply {
-                moveTo(left, top)
+                moveTo(left - stroke.width * 0.20f, top)
                 lineTo(right, top)
-                cubicTo(right - w * 0.15f, top + h * 0.34f, left + w * 0.35f, top + h * 0.68f, left + w * 0.24f, bottom)
+                cubicTo(right - w * 0.14f, top + h * 0.34f, left + w * 0.34f, top + h * 0.68f, left + w * 0.24f, bottom + stroke.width * 0.45f)
             }
             drawPath(p, color = color, style = stroke)
         }
         '8' -> {
             val p = Path().apply {
-                // Upper loop
                 addRoundRect(
                     androidx.compose.ui.geometry.RoundRect(
                         left = left + w * 0.04f,
@@ -922,7 +933,6 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawStandByGlyph(
                         cornerRadius = androidx.compose.ui.geometry.CornerRadius(r * 0.95f, r * 0.95f)
                     )
                 )
-                // Lower loop
                 addRoundRect(
                     androidx.compose.ui.geometry.RoundRect(
                         left = left,
@@ -938,12 +948,12 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawStandByGlyph(
         '9' -> {
             val loopBottom = top + h * 0.56f
             val p = Path().apply {
-                moveTo(left + w * 0.06f, bottom - r * 0.65f)
-                cubicTo(left + w * 0.10f, bottom + r * 0.14f, right, bottom + r * 0.12f, right, bottom - r * 0.95f)
-                lineTo(right, top + r * 0.85f)
-                cubicTo(right, top - r * 0.14f, left, top - r * 0.14f, left, top + r * 0.85f)
-                lineTo(left, loopBottom - r * 0.80f)
-                cubicTo(left, loopBottom + r * 0.12f, right, loopBottom + r * 0.12f, right, loopBottom - r * 0.80f)
+                moveTo(left + w * 0.04f, bottom - r * 0.68f)
+                cubicTo(left + w * 0.08f, bottom + r * 0.14f, right, bottom + r * 0.12f, right, bottom - r * 0.95f)
+                lineTo(right, top + r * 0.86f)
+                cubicTo(right, top - r * 0.14f, left, top - r * 0.14f, left, top + r * 0.86f)
+                lineTo(left, loopBottom - r * 0.82f)
+                cubicTo(left, loopBottom + r * 0.12f, right, loopBottom + r * 0.12f, right, loopBottom - r * 0.82f)
             }
             drawPath(p, color = color, style = stroke)
         }

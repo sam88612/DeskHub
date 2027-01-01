@@ -162,23 +162,35 @@ fun DeskScreen(
                             showControls = !showControls
                         },
                         onLongPress = {
-                            if (settings.displayMode == DisplayMode.CLOCK || settings.displayMode == DisplayMode.SPLIT) {
-                                clockEditMode = true
-                                showControls = false
-                            }
+                            clockEditMode = true
+                            showControls = false
                         }
                     )
                 }
         ) {
-            when (settings.displayMode) {
-                DisplayMode.CLOCK -> {
+            val effectiveDisplayMode = if (settings.displayMode == DisplayMode.PHOTO_FRAME) {
+                DisplayMode.CLOCK
+            } else {
+                settings.displayMode
+            }
+            val effectiveFullStyle = if (settings.displayMode == DisplayMode.PHOTO_FRAME) {
+                FullClockStyle.PHOTO_FRAME
+            } else {
+                settings.fullClockStyle
+            }
+
+            when (effectiveDisplayMode) {
+                DisplayMode.CLOCK, DisplayMode.PHOTO_FRAME -> {
                     if (clockEditMode) {
                         StandByClockCustomizerView(
-                            style = settings.fullClockStyle,
+                            style = effectiveFullStyle,
                             theme = settings.clockTheme,
                             use24Hour = settings.use24HourFormat,
                             showNextAlarm = settings.showNextAlarmBadge,
                             weather = weather,
+                            photos = photos,
+                            slideshowIntervalSec = settings.slideshowIntervalSec,
+                            photoOverlayClock = settings.photoOverlayClock,
                             onCycleStyle = onCycleFullClock,
                             onCycleTheme = onCycleClockTheme,
                             onDone = { clockEditMode = false }
@@ -190,7 +202,7 @@ fun DeskScreen(
                                 .verticalSwipeStepper(onStep = onCycleFullClock)
                         ) {
                             AnimatedContent(
-                                targetState = settings.fullClockStyle,
+                                targetState = effectiveFullStyle,
                                 transitionSpec = { fadeIn() togetherWith fadeOut() },
                                 label = "fullClockAnim"
                             ) { style ->
@@ -200,20 +212,37 @@ fun DeskScreen(
                                     isNightRedActive = isNightRedActive,
                                     use24Hour = settings.use24HourFormat,
                                     showNextAlarm = settings.showNextAlarmBadge,
-                                    weather = weather
+                                    weather = weather,
+                                    photos = photos,
+                                    slideshowIntervalSec = settings.slideshowIntervalSec,
+                                    photoOverlayClock = settings.photoOverlayClock
                                 )
+                            }
+
+                            if (showControls) {
+                                Column(
+                                    modifier = Modifier
+                                        .align(Alignment.CenterEnd)
+                                        .padding(end = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    FullClockStyle.entries.forEach { entry ->
+                                        val isActive = entry == effectiveFullStyle
+                                        Box(
+                                            modifier = Modifier
+                                                .size(if (isActive) 6.dp else 4.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (isActive) Color.White.copy(alpha = 0.78f)
+                                                    else Color.White.copy(alpha = 0.22f)
+                                                )
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
-                }
-
-                DisplayMode.PHOTO_FRAME -> {
-                    PhotoFrameView(
-                        photos = photos,
-                        intervalSeconds = settings.slideshowIntervalSec,
-                        showCornerClock = settings.photoOverlayClock,
-                        use24Hour = settings.use24HourFormat
-                    )
                 }
 
                 DisplayMode.SPLIT -> {
@@ -381,17 +410,10 @@ fun DeskScreen(
                     onClick = { onSwitchMode(DisplayMode.SPLIT) }
                 )
                 DockModeButton(
-                    icon = Icons.Rounded.PhotoLibrary,
-                    label = "相簿",
-                    showLabel = isLandscape,
-                    selected = settings.displayMode == DisplayMode.PHOTO_FRAME,
-                    onClick = { onSwitchMode(DisplayMode.PHOTO_FRAME) }
-                )
-                DockModeButton(
                     icon = Icons.Rounded.Schedule,
                     label = "大時鐘",
                     showLabel = isLandscape,
-                    selected = settings.displayMode == DisplayMode.CLOCK,
+                    selected = settings.displayMode != DisplayMode.SPLIT,
                     onClick = { onSwitchMode(DisplayMode.CLOCK) }
                 )
 
@@ -458,10 +480,10 @@ fun DeskScreen(
 /**
  * Apple StandBy Long-Press Live Clock Customizer (exact match to Image 2 & Image 6):
  * - Top-right "完成" button
- * - Centered scaled preview card (swipe vertically to switch between the 5 StandBy faces)
- * - Bottom style label ("指針 / 數位 / 世界 / 太陽 / 浮動")
+ * - Centered scaled preview card (swipe vertically to switch between the 5 StandBy faces + Photo Frame)
+ * - Bottom style label ("指針 / 數位 / 世界 / 太陽 / 浮動 / 相簿")
  * - Bottom-right Color Swatch Circle button to cycle themes live
- * - Right-side 5-dot vertical page indicator
+ * - Right-side vertical page indicator
  */
 @Composable
 private fun StandByClockCustomizerView(
@@ -470,6 +492,9 @@ private fun StandByClockCustomizerView(
     use24Hour: Boolean,
     showNextAlarm: Boolean,
     weather: WeatherState,
+    photos: List<DeskPhoto>,
+    slideshowIntervalSec: Int,
+    photoOverlayClock: Boolean,
     onCycleStyle: (Int) -> Unit,
     onCycleTheme: () -> Unit,
     onDone: () -> Unit
@@ -526,7 +551,10 @@ private fun StandByClockCustomizerView(
                     isNightRedActive = false,
                     use24Hour = use24Hour,
                     showNextAlarm = showNextAlarm,
-                    weather = weather
+                    weather = weather,
+                    photos = photos,
+                    slideshowIntervalSec = slideshowIntervalSec,
+                    photoOverlayClock = photoOverlayClock
                 )
 
                 // Bottom-right Color Swatch Circle button (like Image 2 & Image 6)

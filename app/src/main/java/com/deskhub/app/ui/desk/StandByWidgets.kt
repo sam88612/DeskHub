@@ -69,13 +69,13 @@ fun WeatherWidgetCard(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 20.dp, vertical = 18.dp),
+            .padding(horizontal = 18.dp, vertical = 16.dp),
         contentAlignment = Alignment.Center
     ) {
-        val tempSp = min(maxWidth.value * 0.44f, maxHeight.value * 0.44f).coerceIn(64f, 140f).sp
-        val citySp = (tempSp.value * 0.21f).coerceIn(15f, 24f).sp
-        val detailSp = (tempSp.value * 0.19f).coerceIn(14f, 23f).sp
-        val cardWidth = min(maxWidth.value, maxHeight.value * 1.15f).coerceAtLeast(160f).dp
+        val tempSp = min(maxWidth.value * 0.50f, maxHeight.value * 0.50f).coerceIn(76f, 164f).sp
+        val citySp = (tempSp.value * 0.18f).coerceIn(14f, 22f).sp
+        val detailSp = (tempSp.value * 0.17f).coerceIn(14f, 22f).sp
+        val cardWidth = min(maxWidth.value, maxHeight.value * 1.22f).coerceAtLeast(165f).dp
 
         Column(
             modifier = Modifier
@@ -84,7 +84,7 @@ fun WeatherWidgetCard(
             verticalArrangement = Arrangement.SpaceBetween,
             horizontalAlignment = Alignment.Start
         ) {
-            // Top section: City + iOS location arrow + huge bold temperature
+            // Top section: compact City + location arrow + MASSIVE bold temperature (matching r37ofg.jpg)
             Column(horizontalAlignment = Alignment.Start) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -106,17 +106,16 @@ fun WeatherWidgetCard(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(2.dp))
-
                 Text(
                     text = weather.currentTempC?.let { "${it}°" } ?: "--°",
                     fontSize = tempSp,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = FontWeight.SemiBold,
                     color = primaryColor,
-                    letterSpacing = (-3).sp,
-                    lineHeight = (tempSp.value * 0.96f).sp,
+                    letterSpacing = (-2).sp,
+                    lineHeight = (tempSp.value * 0.94f).sp,
                     maxLines = 1,
-                    softWrap = false
+                    softWrap = false,
+                    modifier = Modifier.graphicsLayer(scaleX = 1.04f)
                 )
             }
 
@@ -482,7 +481,7 @@ fun BigDateWidgetCard(
         val map = arrayOf("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
         map[(today.dayOfWeek.value - 1).coerceIn(0, 6)].toCharArray().map { it.toString() }
     }
-    val topColor = if (isNightRed) Color(0x99FF453A) else Color(0x9EFFFFFF)
+    val topColor = if (isNightRed) Color(0x99FF453A) else Color(0xB8C7D0E8)
     val dayColor = if (isNightRed) Color(0xFFFF453A) else Color.White
     val weekColor = if (isNightRed) Color(0xFFFF453A) else Color(0xFFFF5E4D)
 
@@ -492,25 +491,25 @@ fun BigDateWidgetCard(
             .padding(horizontal = 16.dp, vertical = 14.dp),
         contentAlignment = Alignment.Center
     ) {
-        val daySp = min(maxWidth.value * 0.50f, maxHeight.value * 0.56f).coerceIn(60f, 154f).sp
-        val topSp = (daySp.value * 0.30f).coerceIn(19f, 36f).sp
-        val weekSp = (daySp.value * 0.28f).coerceIn(18f, 34f).sp
+        val daySp = min(maxWidth.value * 0.48f, maxHeight.value * 0.58f).coerceIn(66f, 160f).sp
+        val topSp = (daySp.value * 0.25f).coerceIn(18f, 32f).sp
+        val weekSp = (daySp.value * 0.26f).coerceIn(18f, 34f).sp
 
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            // Wider YYYY年M月 header spanning cleanly wider than the day + weekday row below
+            // Clean wider YYYY年M月 header spanning above the wide day numeral + vertical weekday
             Text(
                 text = yearMonthStr,
                 fontSize = topSp,
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.SemiBold,
                 color = topColor,
                 letterSpacing = 1.5.sp,
                 maxLines = 1,
-                modifier = Modifier.graphicsLayer(scaleX = 1.08f)
+                modifier = Modifier.graphicsLayer(scaleX = 1.06f)
             )
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(4.dp))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center
@@ -518,18 +517,18 @@ fun BigDateWidgetCard(
                 Text(
                     text = dayStr,
                     fontSize = daySp,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Bold,
                     color = dayColor,
-                    letterSpacing = (-3).sp,
-                    lineHeight = (daySp.value * 0.96f).sp,
+                    letterSpacing = (-2).sp,
+                    lineHeight = (daySp.value * 0.94f).sp,
                     maxLines = 1,
                     softWrap = false,
                     modifier = Modifier.graphicsLayer(
-                        scaleX = 0.90f,
-                        scaleY = 1.18f
+                        scaleX = 1.08f,
+                        scaleY = 1.0f
                     )
                 )
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(10.dp))
                 Column(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
@@ -540,7 +539,7 @@ fun BigDateWidgetCard(
                             fontSize = weekSp,
                             fontWeight = FontWeight.Bold,
                             color = weekColor,
-                            lineHeight = (weekSp.value * 1.08f).sp
+                            lineHeight = (weekSp.value * 1.06f).sp
                         )
                     }
                 }

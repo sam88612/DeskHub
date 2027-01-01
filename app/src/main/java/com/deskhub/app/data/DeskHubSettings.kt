@@ -9,14 +9,15 @@ enum class DisplayMode {
 }
 
 /**
- * The 5 iconic Apple StandBy full-screen clock faces.
+ * Full-screen StandBy faces: the 5 iconic Apple StandBy clocks + Photo Frame.
  */
 enum class FullClockStyle(val label: String) {
     ANALOG_WIDE("指針"),
     DIGITAL_TALL("數位"),
     WORLD_MAP("世界"),
     SOLAR("太陽"),
-    FLOAT_BUBBLE("浮動")
+    FLOAT_BUBBLE("浮動"),
+    PHOTO_FRAME("相簿")
 }
 
 /**

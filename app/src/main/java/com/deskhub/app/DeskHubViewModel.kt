@@ -102,7 +102,15 @@ class DeskHubViewModel(application: Application) : AndroidViewModel(application)
 
     private val toolExecutor = GeminiToolExecutor(
         context = app,
-        onSwitchDisplayMode = { mode -> updateSettings { it.copy(displayMode = mode) } },
+        onSwitchDisplayMode = { mode ->
+            updateSettings {
+                if (mode == DisplayMode.PHOTO_FRAME) {
+                    it.copy(displayMode = DisplayMode.CLOCK, fullClockStyle = FullClockStyle.PHOTO_FRAME)
+                } else {
+                    it.copy(displayMode = mode)
+                }
+            }
+        },
         onSetSleep = { sleep ->
             if (sleep) {
                 darkPolicy.forceSleep()
@@ -741,9 +749,14 @@ class DeskHubViewModel(application: Application) : AndroidViewModel(application)
 
     fun cycleFullClockStyle(step: Int) {
         val all = FullClockStyle.entries
-        val idx = all.indexOf(settings.value.fullClockStyle).coerceAtLeast(0)
+        val currentStyle = if (settings.value.displayMode == DisplayMode.PHOTO_FRAME) {
+            FullClockStyle.PHOTO_FRAME
+        } else {
+            settings.value.fullClockStyle
+        }
+        val idx = all.indexOf(currentStyle).coerceAtLeast(0)
         val next = all[(idx + step + all.size) % all.size]
-        updateSettings { it.copy(fullClockStyle = next) }
+        updateSettings { it.copy(displayMode = DisplayMode.CLOCK, fullClockStyle = next) }
     }
 
     fun cycleClockTheme() {
@@ -754,8 +767,9 @@ class DeskHubViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun cycleDisplayPage(step: Int) {
-        val pages = listOf(DisplayMode.SPLIT, DisplayMode.PHOTO_FRAME, DisplayMode.CLOCK)
-        val idx = pages.indexOf(settings.value.displayMode).coerceAtLeast(0)
+        val pages = listOf(DisplayMode.SPLIT, DisplayMode.CLOCK)
+        val current = if (settings.value.displayMode == DisplayMode.SPLIT) DisplayMode.SPLIT else DisplayMode.CLOCK
+        val idx = pages.indexOf(current).coerceAtLeast(0)
         val next = pages[(idx + step + pages.size) % pages.size]
         updateSettings { it.copy(displayMode = next) }
     }
