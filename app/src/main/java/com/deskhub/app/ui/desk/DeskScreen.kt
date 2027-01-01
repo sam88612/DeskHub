@@ -226,9 +226,16 @@ fun DeskScreen(
                                     use24Hour = settings.use24HourFormat,
                                     showNextAlarm = settings.showNextAlarmBadge,
                                     weather = weather,
+                                    userLat = settings.weatherLatitude,
+                                    userLon = settings.weatherLongitude,
                                     photos = photos,
                                     slideshowIntervalSec = settings.slideshowIntervalSec,
-                                    photoOverlayClock = settings.photoOverlayClock
+                                    photoOverlayClock = settings.photoOverlayClock,
+                                    onBackgroundTap = { showControls = !showControls },
+                                    onLongPress = {
+                                        clockEditMode = true
+                                        showControls = false
+                                    }
                                 )
                             }
 

@@ -3,9 +3,11 @@ package com.deskhub.app.ui.desk
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
+import android.graphics.Rect
 import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -24,7 +26,10 @@ import androidx.compose.material.icons.rounded.NearMe
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -36,21 +41,32 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.res.ResourcesCompat
+import com.deskhub.app.R
 import com.deskhub.app.data.ClockTheme
 import com.deskhub.app.data.FullClockStyle
 import com.deskhub.app.data.SplitClockStyle
 import com.deskhub.app.weather.WeatherState
+import java.time.Instant
 import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.sin
+import kotlin.math.tan
 
 @Composable
 fun SplitClockView(
@@ -119,6 +135,16 @@ fun SplitClockView(
 }
 
 @Composable
+private fun rememberBarlowCondensedTypeface(): Typeface {
+    val context = LocalContext.current
+    return remember(context) {
+        runCatching {
+            ResourcesCompat.getFont(context, R.font.barlow_condensed_bold)
+        }.getOrNull() ?: Typeface.create("sans-serif-condensed", Typeface.BOLD)
+    }
+}
+
+@Composable
 private fun CompactDigitalTallClock(
     hour: String,
     minute: String,
@@ -128,6 +154,8 @@ private fun CompactDigitalTallClock(
     modifier: Modifier = Modifier
 ) {
     val digitColor = if (isNightRed) Color(0xFFFF453A) else palette.bubbleLight
+    val barlowTypeface = rememberBarlowCondensedTypeface()
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -141,9 +169,10 @@ private fun CompactDigitalTallClock(
                 .weight(1f)
                 .fillMaxSize()
         ) {
-            drawStandByTallDigitalTime(
+            drawBarlowCondensedTime(
                 timeText = "$hour:$minute",
-                color = digitColor
+                color = digitColor,
+                typeface = barlowTypeface
             )
         }
         Spacer(modifier = Modifier.height(6.dp))
@@ -165,9 +194,13 @@ fun FullScreenStandByClock(
     use24Hour: Boolean,
     showNextAlarm: Boolean,
     weather: WeatherState,
+    userLat: Double = 25.0330,
+    userLon: Double = 121.5654,
     photos: List<com.deskhub.app.photos.DeskPhoto> = emptyList(),
     slideshowIntervalSec: Int = 15,
     photoOverlayClock: Boolean = true,
+    onBackgroundTap: (() -> Unit)? = null,
+    onLongPress: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val now = rememberCurrentDateTime()
@@ -197,11 +230,14 @@ fun FullScreenStandByClock(
             modifier = modifier
         )
         FullClockStyle.WORLD_MAP -> WorldMapStandByClock(
-            hour = "%02d".format(now.hour),
-            minute = minStr,
-            city = weather.city,
-            palette = palette,
+            now = now,
+            currentCity = weather.city,
+            currentLat = userLat,
+            currentLon = userLon,
+            use24Hour = use24Hour,
             isNightRed = isNightRedActive,
+            onBackgroundTap = onBackgroundTap,
+            onLongPress = onLongPress,
             modifier = modifier
         )
         FullClockStyle.SOLAR -> SolarStandByClock(
@@ -348,6 +384,7 @@ private fun DigitalTallStandByClock(
     val dayNum = now.dayOfMonth.toString()
     val digitColor = if (isNightRed) Color(0xFFFF453A) else palette.bubbleLight
     val whiteColor = if (isNightRed) Color(0xCCFF453A) else Color.White
+    val barlowTypeface = rememberBarlowCondensedTypeface()
 
     BoxWithConstraints(
         modifier = modifier
@@ -362,16 +399,17 @@ private fun DigitalTallStandByClock(
             modifier = Modifier.fillMaxSize(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Left: Custom uniform-stroke Apple SF Compact Rounded tall digital numerals (matches "1:34" & "11:50")
+            // Left: Authentic Barlow Condensed Bold tall digital numerals (exact match to iPhone "1:34")
             Canvas(
                 modifier = Modifier
                     .weight(if (isWide) 0.72f else 0.66f)
                     .fillMaxHeight()
-                    .padding(vertical = 8.dp)
+                    .padding(vertical = 6.dp)
             ) {
-                drawStandByTallDigitalTime(
+                drawBarlowCondensedTime(
                     timeText = "$hour:$minute",
-                    color = digitColor
+                    color = digitColor,
+                    typeface = barlowTypeface
                 )
             }
 
@@ -435,139 +473,298 @@ private fun DigitalTallStandByClock(
     }
 }
 
+private data class WorldClockCity(
+    val id: String,
+    val name: String,
+    val lat: Double,
+    val lon: Double,
+    val zoneId: String,
+    val isCurrentLocation: Boolean = false
+)
+
 /**
- * Image 6 #3: Apple StandBy World Map Clock — dot-matrix continents, glowing golden city pins,
- * sweeping day/night curve, and bottom-left location + crisp time.
+ * Image 6 #3 & bpoyuh.jpg: Interactive Apple StandBy World Map Clock —
+ * real-time astronomical solar day/night terminator curve, bright daytime vs dim nighttime
+ * dot-matrix continents, glowing orange city pins, and tap-any-pin to view that city's live local time.
  */
 @Composable
 private fun WorldMapStandByClock(
-    hour: String,
-    minute: String,
-    city: String,
-    palette: StandByPalette,
+    now: LocalDateTime,
+    currentCity: String,
+    currentLat: Double,
+    currentLon: Double,
+    use24Hour: Boolean,
     isNightRed: Boolean,
+    onBackgroundTap: (() -> Unit)?,
+    onLongPress: (() -> Unit)?,
     modifier: Modifier = Modifier
 ) {
-    val dotActive = if (isNightRed) Color(0xAAFF453A) else Color(0xD8E2E8F0)
-    val dotDim = if (isNightRed) Color(0x33FF453A) else Color(0x3394A3B8)
+    val dotDay = if (isNightRed) Color(0xEEFF453A) else Color(0xF2FFFFFF)
+    val dotNight = if (isNightRed) Color(0x38FF453A) else Color(0x3D94A3B8)
     val pinColor = if (isNightRed) Color(0xFFFF453A) else Color(0xFFFF9F0A)
     val textColor = if (isNightRed) Color(0xFFFF453A) else Color.White
 
-    // Stylized 28x13 world continent dot-matrix mask (1 = land)
+    // Build city roster: user's live location + iconic world timezones (deduplicated if nearby)
+    val cities = remember(currentCity, currentLat, currentLon) {
+        val localZone = ZoneId.systemDefault().id
+        val local = WorldClockCity(
+            id = "current",
+            name = currentCity.ifBlank { "目前位置" },
+            lat = currentLat,
+            lon = currentLon,
+            zoneId = localZone,
+            isCurrentLocation = true
+        )
+        val presets = listOf(
+            WorldClockCity("sf", "舊金山", 37.77, -122.42, "America/Los_Angeles"),
+            WorldClockCity("nyc", "紐約", 40.71, -74.01, "America/New_York"),
+            WorldClockCity("lon", "倫敦", 51.51, -0.13, "Europe/London"),
+            WorldClockCity("par", "巴黎", 48.86, 2.35, "Europe/Paris"),
+            WorldClockCity("dxb", "杜拜", 25.20, 55.27, "Asia/Dubai"),
+            WorldClockCity("tyo", "東京", 35.68, 139.69, "Asia/Tokyo"),
+            WorldClockCity("syd", "雪梨", -33.87, 151.21, "Australia/Sydney")
+        )
+        listOf(local) + presets.filter { p ->
+            hypot(p.lat - local.lat, p.lon - local.lon) > 6.5
+        }
+    }
+
+    var selectedCityId by remember { mutableStateOf("current") }
+    val selectedCity = cities.firstOrNull { it.id == selectedCityId } ?: cities.first()
+
+    // Live UTC astronomical solar position (moves automatically with real time!)
+    val instant = remember(now) { Instant.now() }
+    val utcNow = remember(instant) { ZonedDateTime.ofInstant(instant, ZoneOffset.UTC) }
+    val dayOfYear = utcNow.dayOfYear
+    val declRad = -23.44 * PI / 180.0 * cos(2.0 * PI * (dayOfYear + 10.0) / 365.0)
+    val utcHours = utcNow.hour + utcNow.minute / 60.0 + utcNow.second / 3600.0
+    val subSolarLonDeg = ((12.0 - utcHours) * 15.0 + 540.0) % 360.0 - 180.0
+    val subSolarLonRad = subSolarLonDeg * PI / 180.0
+
+    // Selected city's live local time & day-difference badge
+    val selectedZdt = remember(instant, selectedCity.zoneId) {
+        runCatching { ZonedDateTime.ofInstant(instant, ZoneId.of(selectedCity.zoneId)) }
+            .getOrElse { ZonedDateTime.now() }
+    }
+    val localZdt = remember(instant) { ZonedDateTime.ofInstant(instant, ZoneId.systemDefault()) }
+    val selectedTimeStr = if (use24Hour) {
+        "%02d:%02d".format(selectedZdt.hour, selectedZdt.minute)
+    } else {
+        val h12 = (selectedZdt.hour % 12).let { if (it == 0) 12 else it }
+        val ap = if (selectedZdt.hour < 12) "上午" else "下午"
+        "$ap $h12:%02d".format(selectedZdt.minute)
+    }
+    val dayDiffLabel = remember(selectedZdt.toLocalDate(), localZdt.toLocalDate(), selectedCity.isCurrentLocation) {
+        if (selectedCity.isCurrentLocation) ""
+        else {
+            val diffDays = selectedZdt.toLocalDate().toEpochDay() - localZdt.toLocalDate().toEpochDay()
+            val dayWord = when {
+                diffDays > 0 -> "明天"
+                diffDays < 0 -> "昨天"
+                else -> "今天"
+            }
+            val diffHrs = (selectedZdt.offset.totalSeconds - localZdt.offset.totalSeconds) / 3600
+            val hrWord = if (diffHrs >= 0) "+${diffHrs}小時" else "${diffHrs}小時"
+            "$dayWord · $hrWord"
+        }
+    }
+
+    // Crisp 46x20 equirectangular world continent dot-matrix mask (lon -180..+180, lat +72..-56)
     val mapMask = remember {
         listOf(
-            "0011111100000011111111110000",
-            "0111111110001111111111111100",
-            "0111111100011111111111111110",
-            "0011111000011111111111111000",
-            "0001110000011111111111110000",
-            "0000111000001111110111100000",
-            "0000011110001111100011000000",
-            "0000001111000111000001100000",
-            "0000001110000111000000111000",
-            "0000001100000010000000111100",
-            "0000001000000000000000011100",
-            "0000000000000000000000000100"
+            "0000000011111111100001111000000000000000000000",
+            "0001111111111111000011111000111111111111111000",
+            "0111111111111110000001110011111111111111111100",
+            "0011111111111100000000000111111111111111111000",
+            "0000011111111110000000001111111111111111110000",
+            "0000001111111100000000001111111111111111100000",
+            "0000000111111000000000011111111111111111000000",
+            "0000000011110000000000111111111111111100000000",
+            "0000000001110000000001111111111011111000000000",
+            "0000000000110000000001111111100011110000000000",
+            "0000000000011110000000111111000001100100000000",
+            "0000000000011111100000011111000000001110000000",
+            "0000000000001111110000001111000000000011000000",
+            "0000000000000111110000001110000000000111110000",
+            "0000000000000111100000001110000000001111111000",
+            "0000000000000111000000000100000000001111111000",
+            "0000000000000110000000000000000000000011110000",
+            "0000000000000100000000000000000000000000001000",
+            "0000000000000100000000000000000000000000010000",
+            "0000000000000000000000000000000000000000000000"
         )
     }
 
-    // Golden city markers (normalized x, y on the dot-matrix canvas)
-    val cityPins = remember {
-        listOf(
-            0.18f to 0.36f, // San Francisco
-            0.27f to 0.33f, // New York
-            0.47f to 0.28f, // London
-            0.52f to 0.32f, // Paris / Rome
-            0.79f to 0.44f, // Taipei
-            0.84f to 0.36f, // Tokyo
-            0.85f to 0.78f  // Sydney
-        )
+    val latMax = 72.0
+    val latMin = -56.0
+    val lonMin = -180.0
+    val lonMax = 180.0
+
+    fun project(lat: Double, lon: Double, startX: Float, startY: Float, mapW: Float, mapH: Float): Offset {
+        val nx = ((lon - lonMin) / (lonMax - lonMin)).toFloat().coerceIn(0f, 1f)
+        val ny = ((latMax - lat) / (latMax - latMin)).toFloat().coerceIn(0f, 1f)
+        return Offset(startX + nx * mapW, startY + ny * mapH)
     }
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(Color.Black)
-            .padding(horizontal = 20.dp, vertical = 14.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .pointerInput(cities, onBackgroundTap, onLongPress) {
+                detectTapGestures(
+                    onTap = { tapOffset ->
+                        val mapW = size.width * 0.94f
+                        val mapH = size.height * 0.88f
+                        val startX = (size.width - mapW) / 2f
+                        val startY = (size.height - mapH) / 2f
+                        val hitRadiusPx = 38.dp.toPx()
+
+                        val hitCity = cities
+                            .map { city ->
+                                val pos = project(city.lat, city.lon, startX, startY, mapW, mapH)
+                                city to hypot(tapOffset.x - pos.x, tapOffset.y - pos.y)
+                            }
+                            .filter { it.second <= hitRadiusPx }
+                            .minByOrNull { it.second }
+                            ?.first
+
+                        if (hitCity != null) {
+                            selectedCityId = hitCity.id
+                        } else {
+                            onBackgroundTap?.invoke()
+                        }
+                    },
+                    onLongPress = {
+                        onLongPress?.invoke()
+                    }
+                )
+            }
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val cols = mapMask[0].length
             val rows = mapMask.size
             val mapW = size.width * 0.94f
-            val mapH = size.height * 0.86f
+            val mapH = size.height * 0.88f
             val startX = (size.width - mapW) / 2f
             val startY = (size.height - mapH) / 2f
             val stepX = mapW / (cols - 1)
             val stepY = mapH / (rows - 1)
-            val dotR = min(stepX, stepY) * 0.22f
+            val dotR = min(stepX, stepY) * 0.28f
 
-            // Subtle day/night sine terminator wave
-            val wavePath = Path()
-            val segments = 40
+            // 1. Real-time astronomical solar terminator curve (sunlit arc vs night curve)
+            val tanDecl = tan(declRad).let { if (abs(it) < 0.01) 0.01 else it }
+            val segments = 96
+            var prevPoint: Offset? = null
             for (s in 0..segments) {
-                val t = s / segments.toFloat()
-                val wx = startX + t * mapW
-                val wy = startY + mapH * (0.48f - 0.32f * sin(t * 2f * PI.toFloat() - 0.6f))
-                if (s == 0) wavePath.moveTo(wx, wy) else wavePath.lineTo(wx, wy)
+                val lonDeg = lonMin + (lonMax - lonMin) * (s.toDouble() / segments)
+                val lonRad = lonDeg * PI / 180.0
+                val termLatRad = atan(-cos(lonRad - subSolarLonRad) / tanDecl)
+                val termLatDeg = termLatRad * 180.0 / PI
+                val pt = project(termLatDeg.coerceIn(latMin, latMax), lonDeg, startX, startY, mapW, mapH)
+                if (prevPoint != null) {
+                    val isDayCrest = cos(lonRad - subSolarLonRad) * (if (declRad < 0) 1.0 else -1.0) > -0.15
+                    drawLine(
+                        color = if (isDayCrest) dotDay.copy(alpha = 0.65f) else dotDay.copy(alpha = 0.22f),
+                        start = prevPoint,
+                        end = pt,
+                        strokeWidth = (1.6.dp.toPx()),
+                        cap = StrokeCap.Round
+                    )
+                }
+                prevPoint = pt
             }
-            drawPath(
-                path = wavePath,
-                color = dotActive.copy(alpha = 0.28f),
-                style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round)
-            )
 
-            // Draw continent dot matrix
+            // 2. Continent dot-matrix with real-time solar day/night brightness
             for (r in 0 until rows) {
+                val latDeg = latMax - (latMax - latMin) * (r.toDouble() / (rows - 1))
+                val latRad = latDeg * PI / 180.0
                 for (c in 0 until cols) {
                     if (mapMask[r][c] == '1') {
+                        val lonDeg = lonMin + (lonMax - lonMin) * (c.toDouble() / (cols - 1))
+                        val lonRad = lonDeg * PI / 180.0
+                        val sinAlt = sin(latRad) * sin(declRad) + cos(latRad) * cos(declRad) * cos(lonRad - subSolarLonRad)
+                        val isDay = sinAlt > 0.0
                         val x = startX + c * stepX
                         val y = startY + r * stepY
-                        val isBrightHalf = c > cols * 0.42f
                         drawCircle(
-                            color = if (isBrightHalf) dotActive else dotDim,
-                            radius = dotR,
+                            color = if (isDay) dotDay else dotNight,
+                            radius = if (isDay) dotR * 1.08f else dotR * 0.82f,
                             center = Offset(x, y)
                         )
                     }
                 }
             }
 
-            // Golden glowing city pins
-            cityPins.forEach { (nx, ny) ->
-                val px = startX + nx * mapW
-                val py = startY + ny * mapH
-                drawCircle(color = pinColor.copy(alpha = 0.30f), radius = dotR * 3.0f, center = Offset(px, py))
-                drawCircle(color = pinColor, radius = dotR * 1.6f, center = Offset(px, py))
+            // 3. Interactive glowing orange city pins (selected city gets an extra crisp halo ring)
+            cities.forEach { city ->
+                val pt = project(city.lat, city.lon, startX, startY, mapW, mapH)
+                val isSelected = city.id == selectedCity.id
+                if (isSelected) {
+                    drawCircle(
+                        color = pinColor.copy(alpha = 0.34f),
+                        radius = dotR * 3.8f,
+                        center = pt
+                    )
+                    drawCircle(
+                        color = Color.White.copy(alpha = 0.85f),
+                        radius = dotR * 2.5f,
+                        center = pt,
+                        style = Stroke(width = 1.6.dp.toPx())
+                    )
+                } else {
+                    drawCircle(
+                        color = pinColor.copy(alpha = 0.25f),
+                        radius = dotR * 2.8f,
+                        center = pt
+                    )
+                }
+                drawCircle(
+                    color = pinColor,
+                    radius = if (isSelected) dotR * 2.0f else dotR * 1.55f,
+                    center = pt
+                )
             }
         }
 
-        // Bottom-left City + Time overlay (just like Image 6 #3: "↗ 三重區 / 11:50")
+        // Bottom-left selected City + Live Local Time (arrow icon ONLY when viewing current location!)
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(start = 8.dp, bottom = 6.dp)
+                .padding(start = 10.dp, bottom = 6.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.NearMe,
-                    contentDescription = null,
-                    tint = pinColor,
-                    modifier = Modifier.size(14.dp)
-                )
+                if (selectedCity.isCurrentLocation) {
+                    Icon(
+                        imageVector = Icons.Rounded.NearMe,
+                        contentDescription = "目前位置",
+                        tint = pinColor,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
                 Text(
-                    text = city,
-                    fontSize = 14.sp,
+                    text = selectedCity.name,
+                    fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
                     color = pinColor,
                     maxLines = 1
                 )
+                if (dayDiffLabel.isNotBlank()) {
+                    Text(
+                        text = dayDiffLabel,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = textColor.copy(alpha = 0.62f),
+                        maxLines = 1
+                    )
+                }
             }
             Text(
-                text = "$hour:$minute",
-                fontSize = 42.sp,
+                text = selectedTimeStr,
+                fontSize = 46.sp,
                 fontWeight = FontWeight.Bold,
                 color = textColor,
                 letterSpacing = (-1).sp,
@@ -762,201 +959,50 @@ private fun FloatBubbleStandByClock(
 }
 
 /**
- * Heavy bold condensed uniform-stroke vector numerals (0-9 & ':') matching Apple StandBy's
- * SF Compact Heavy Digital clock ("1:34") — thick slab strokes, tight spacing, crisp flat-rounded
- * terminals, and large solid circular colon dots.
+ * Renders tall condensed bold digital time using the bundled BarlowCondensed-Bold typeface,
+ * optically fitted to the Canvas bounds so it matches Apple StandBy's "1:34" clock cleanly
+ * with crisp proportions and zero missing corners at any screen density.
  */
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawStandByTallDigitalTime(
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawBarlowCondensedTime(
     timeText: String,
-    color: Color
-) {
-    val chars = timeText.toCharArray()
-    if (chars.isEmpty()) return
-
-    fun charUnit(ch: Char): Float = when (ch) {
-        ':' -> 0.44f
-        '1' -> 0.64f
-        else -> 1.0f
-    }
-
-    val gapUnit = 0.15f
-    val totalUnits = chars.sumOf { charUnit(it).toDouble() }.toFloat() + gapUnit * (chars.size - 1)
-
-    // Heavy condensed aspect ratio matching Apple StandBy "1:34" (~2.32 height:width)
-    val maxH = size.height * 0.90f
-    val maxW = size.width * 0.96f
-    val unitWFromWidth = maxW / totalUnits
-    val unitWFromHeight = maxH / 2.32f
-    val unitW = min(unitWFromWidth, unitWFromHeight)
-    val glyphH = (unitW * 2.32f).coerceAtMost(maxH)
-    val strokeW = (unitW * 0.30f).coerceIn(6f, 46f)
-
-    val totalW = totalUnits * unitW
-    var cursorX = (size.width - totalW) / 2f
-    val topY = (size.height - glyphH) / 2f
-
-    val strokeStyle = Stroke(
-        width = strokeW,
-        cap = StrokeCap.Butt,
-        join = androidx.compose.ui.graphics.StrokeJoin.Round
-    )
-
-    chars.forEach { ch ->
-        val cw = charUnit(ch) * unitW
-        if (ch == ':') {
-            val cx = cursorX + cw / 2f
-            val dotR = strokeW * 0.64f
-            drawCircle(color = color, radius = dotR, center = Offset(cx, topY + glyphH * 0.35f))
-            drawCircle(color = color, radius = dotR, center = Offset(cx, topY + glyphH * 0.65f))
-        } else {
-            drawStandByGlyph(
-                ch = ch,
-                left = cursorX + strokeW * 0.5f,
-                top = topY + strokeW * 0.5f,
-                w = (cw - strokeW).coerceAtLeast(4f),
-                h = (glyphH - strokeW).coerceAtLeast(8f),
-                color = color,
-                stroke = strokeStyle
-            )
-        }
-        cursorX += cw + gapUnit * unitW
-    }
-}
-
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawStandByGlyph(
-    ch: Char,
-    left: Float,
-    top: Float,
-    w: Float,
-    h: Float,
     color: Color,
-    stroke: Stroke
+    typeface: Typeface
 ) {
-    val right = left + w
-    val bottom = top + h
-    val midX = left + w * 0.5f
-    val midY = top + h * 0.48f
-    val r = w * 0.48f
+    if (timeText.isEmpty() || size.width <= 0f || size.height <= 0f) return
 
-    when (ch) {
-        '0' -> {
-            drawRoundRect(
-                color = color,
-                topLeft = Offset(left, top),
-                size = androidx.compose.ui.geometry.Size(w, h),
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(r, r),
-                style = stroke
-            )
-        }
-        '1' -> {
-            // Bold angled top-left beak + thick vertical pillar (exact match to "1:34")
-            val stemX = left + w * 0.64f
-            val p = Path().apply {
-                moveTo(left + w * 0.04f, top + h * 0.16f)
-                lineTo(stemX, top)
-                lineTo(stemX, bottom + stroke.width * 0.45f)
-            }
-            drawPath(p, color = color, style = stroke)
-        }
-        '2' -> {
-            val p = Path().apply {
-                moveTo(left, top + r * 0.85f)
-                cubicTo(left, top - r * 0.12f, right, top - r * 0.12f, right, top + r * 0.88f)
-                cubicTo(right, top + h * 0.42f, left + w * 0.18f, top + h * 0.68f, left, bottom)
-                lineTo(right + stroke.width * 0.35f, bottom)
-            }
-            drawPath(p, color = color, style = stroke)
-        }
-        '3' -> {
-            // Heavy condensed "3" with tight inner bowls (matching "1:34")
-            val p = Path().apply {
-                moveTo(left + w * 0.04f, top + r * 0.82f)
-                cubicTo(left + w * 0.04f, top - r * 0.12f, right, top - r * 0.12f, right, top + r * 0.86f)
-                cubicTo(right, midY - h * 0.03f, midX + w * 0.05f, midY, left + w * 0.30f, midY)
-                cubicTo(midX + w * 0.12f, midY, right, midY + h * 0.03f, right, bottom - r * 0.88f)
-                cubicTo(right, bottom + r * 0.14f, left, bottom + r * 0.14f, left, bottom - r * 0.84f)
-            }
-            drawPath(p, color = color, style = stroke)
-        }
-        '4' -> {
-            // Heavy bold "4" with thick diagonal, crossbar extending slightly right, and tall stem (matching "1:34")
-            val stemX = right - w * 0.14f
-            val barY = top + h * 0.69f
-            val p = Path().apply {
-                moveTo(stemX, bottom + stroke.width * 0.45f)
-                lineTo(stemX, top)
-                lineTo(left, barY)
-                lineTo(right + stroke.width * 0.30f, barY)
-            }
-            drawPath(p, color = color, style = stroke)
-        }
-        '5' -> {
-            val waistY = top + h * 0.44f
-            val p = Path().apply {
-                moveTo(right + stroke.width * 0.20f, top)
-                lineTo(left + w * 0.06f, top)
-                lineTo(left + w * 0.02f, waistY)
-                cubicTo(left + w * 0.24f, waistY - h * 0.06f, right, waistY - h * 0.02f, right, waistY + r * 0.95f)
-                lineTo(right, bottom - r * 0.86f)
-                cubicTo(right, bottom + r * 0.14f, left, bottom + r * 0.14f, left, bottom - r * 0.80f)
-            }
-            drawPath(p, color = color, style = stroke)
-        }
-        '6' -> {
-            val loopTop = top + h * 0.44f
-            val p = Path().apply {
-                moveTo(right - w * 0.04f, top + r * 0.68f)
-                cubicTo(right - w * 0.08f, top - r * 0.14f, left, top - r * 0.12f, left, top + r * 0.95f)
-                lineTo(left, bottom - r * 0.86f)
-                cubicTo(left, bottom + r * 0.14f, right, bottom + r * 0.14f, right, bottom - r * 0.86f)
-                lineTo(right, loopTop + r * 0.82f)
-                cubicTo(right, loopTop - r * 0.12f, left, loopTop - r * 0.12f, left, loopTop + r * 0.82f)
-            }
-            drawPath(p, color = color, style = stroke)
-        }
-        '7' -> {
-            val p = Path().apply {
-                moveTo(left - stroke.width * 0.20f, top)
-                lineTo(right, top)
-                cubicTo(right - w * 0.14f, top + h * 0.34f, left + w * 0.34f, top + h * 0.68f, left + w * 0.24f, bottom + stroke.width * 0.45f)
-            }
-            drawPath(p, color = color, style = stroke)
-        }
-        '8' -> {
-            val p = Path().apply {
-                addRoundRect(
-                    androidx.compose.ui.geometry.RoundRect(
-                        left = left + w * 0.04f,
-                        top = top,
-                        right = right - w * 0.04f,
-                        bottom = midY,
-                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(r * 0.95f, r * 0.95f)
-                    )
-                )
-                addRoundRect(
-                    androidx.compose.ui.geometry.RoundRect(
-                        left = left,
-                        top = midY,
-                        right = right,
-                        bottom = bottom,
-                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(r, r)
-                    )
-                )
-            }
-            drawPath(p, color = color, style = stroke)
-        }
-        '9' -> {
-            val loopBottom = top + h * 0.56f
-            val p = Path().apply {
-                moveTo(left + w * 0.04f, bottom - r * 0.68f)
-                cubicTo(left + w * 0.08f, bottom + r * 0.14f, right, bottom + r * 0.12f, right, bottom - r * 0.95f)
-                lineTo(right, top + r * 0.86f)
-                cubicTo(right, top - r * 0.14f, left, top - r * 0.14f, left, top + r * 0.86f)
-                lineTo(left, loopBottom - r * 0.82f)
-                cubicTo(left, loopBottom + r * 0.12f, right, loopBottom + r * 0.12f, right, loopBottom - r * 0.82f)
-            }
-            drawPath(p, color = color, style = stroke)
-        }
+    val refSize = 200f
+    val stretchY = 1.08f
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        this.color = color.toArgb()
+        this.typeface = typeface
+        this.textSize = refSize
+        this.textAlign = Paint.Align.LEFT
+        this.letterSpacing = -0.02f
+    }
+
+    val bounds = Rect()
+    paint.getTextBounds(timeText, 0, timeText.length, bounds)
+    val refW = bounds.width().coerceAtLeast(1).toFloat()
+    val refH = bounds.height().coerceAtLeast(1).toFloat() * stretchY
+
+    val scaleW = (size.width * 0.96f) / refW
+    val scaleH = (size.height * 0.92f) / refH
+    val scale = min(scaleW, scaleH)
+
+    paint.textSize = refSize * scale
+    paint.getTextBounds(timeText, 0, timeText.length, bounds)
+
+    val cx = size.width / 2f
+    val cy = size.height / 2f
+    val drawX = cx - bounds.exactCenterX()
+    val drawY = cy - bounds.exactCenterY()
+
+    drawIntoCanvas { canvas ->
+        val nc = canvas.nativeCanvas
+        nc.save()
+        nc.scale(1.0f, stretchY, cx, cy)
+        nc.drawText(timeText, drawX, drawY, paint)
+        nc.restore()
     }
 }
 
