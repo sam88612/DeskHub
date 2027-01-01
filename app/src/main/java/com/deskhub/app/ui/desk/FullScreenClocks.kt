@@ -280,13 +280,11 @@ private fun AnalogWideStandByClock(
                 )
             }
 
-            // 12, 3, 6, 9 numerals
-            val numPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = palette.gradientTop.toArgb()
-                textSize = minHalf * 0.34f
-                textAlign = Paint.Align.CENTER
-                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-            }
+            // 12, 3, 6, 9 numerals (SF Pro Rounded-inspired)
+            val numPaint = makeStandByDialNumeralPaint(
+                colorInt = palette.gradientTop.toArgb(),
+                textSizePx = minHalf * 0.36f
+            )
             val fm = numPaint.fontMetrics
             val ty = -(fm.ascent + fm.descent) / 2f
 
@@ -666,8 +664,8 @@ private fun FloatBubbleStandByClock(
                     }
                 }
 
-            val pDark = makeBubblePaint(palette.bubbleDark.toArgb(), blendScreen = false)
-            val pLight = makeBubblePaint(palette.bubbleLight.toArgb(), blendScreen = true)
+            val pDark = makeBubblePaint(palette.bubbleDark.copy(alpha = 0.74f).toArgb(), blendScreen = true)
+            val pLight = makeBubblePaint(palette.bubbleLight.copy(alpha = 0.84f).toArgb(), blendScreen = true)
 
             val fm = pDark.fontMetrics
             val baselineY = h / 2f - (fm.ascent + fm.descent) / 2f
@@ -704,29 +702,39 @@ private fun FloatBubbleStandByClock(
                 nc.restoreToCount(saveLayer)
             }
 
-            // Floating 3D glossy spherical colon dots
+            // Translucent frosted-glass colon dots (letting underlying bubble digits softly show through)
             val colonX = startX + (hChars.size - 0.50f) * stepX
-            val sphereR = (fontSizePx * 0.135f).coerceIn(10f, 52f)
+            val sphereR = (fontSizePx * 0.132f).coerceIn(10f, 50f)
             val dotOffsetY = fontSizePx * 0.24f
             val sphereColors = if (isNightRed) {
-                listOf(Color(0xFFFF8A80), Color(0xFFD32F2F), Color(0xFF7B1010))
-            } else {
-                listOf(Color(0xFFFFFFFF), Color(0xFFDCE2EB), Color(0xFFA2AEBF))
-            }
-            listOf(h / 2f - dotOffsetY, h / 2f + dotOffsetY).forEach { dotY ->
-                drawCircle(
-                    color = Color.Black.copy(alpha = 0.25f),
-                    radius = sphereR * 1.06f,
-                    center = Offset(colonX + sphereR * 0.08f, dotY + sphereR * 0.12f)
+                listOf(
+                    Color(0xB8FF8A80),
+                    Color(0x8CD32F2F),
+                    Color(0x667B1010)
                 )
+            } else {
+                listOf(
+                    Color(0xB8FFFFFF),
+                    Color(0x8CD8E0EA),
+                    Color(0x689BA7B8)
+                )
+            }
+            val rimColor = if (isNightRed) Color(0x45FF8A80) else Color(0x45FFFFFF)
+            listOf(h / 2f - dotOffsetY, h / 2f + dotOffsetY).forEach { dotY ->
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = sphereColors,
-                        center = Offset(colonX - sphereR * 0.30f, dotY - sphereR * 0.32f),
-                        radius = sphereR * 1.55f
+                        center = Offset(colonX - sphereR * 0.28f, dotY - sphereR * 0.28f),
+                        radius = sphereR * 1.45f
                     ),
                     radius = sphereR,
                     center = Offset(colonX, dotY)
+                )
+                drawCircle(
+                    color = rimColor,
+                    radius = sphereR,
+                    center = Offset(colonX, dotY),
+                    style = Stroke(width = (sphereR * 0.06f).coerceIn(1f, 2.2f))
                 )
             }
         }

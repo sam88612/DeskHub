@@ -263,15 +263,13 @@ internal fun StandBySquareAnalogClock(
                 )
             }
 
-            val numPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = palette.gradientTop.toArgb()
-                textSize = half * 0.30f
-                textAlign = Paint.Align.CENTER
-                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-            }
+            val numPaint = makeStandByDialNumeralPaint(
+                colorInt = palette.gradientTop.toArgb(),
+                textSizePx = half * 0.33f
+            )
             val fm = numPaint.fontMetrics
             val textOffsetY = -(fm.ascent + fm.descent) / 2f
-            val numDist = half * 0.61f
+            val numDist = half * 0.60f
 
             drawIntoCanvas { canvas ->
                 canvas.nativeCanvas.drawText("12", cx, cy - numDist + textOffsetY, numPaint)
@@ -327,15 +325,13 @@ internal fun StandByRoundAnalogClock(
                 )
             }
 
-            val numPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = palette.gradientTop.toArgb()
-                textSize = radius * 0.22f
-                textAlign = Paint.Align.CENTER
-                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-            }
+            val numPaint = makeStandByDialNumeralPaint(
+                colorInt = palette.gradientTop.toArgb(),
+                textSizePx = radius * 0.24f
+            )
             val fm = numPaint.fontMetrics
             val textOffsetY = -(fm.ascent + fm.descent) / 2f
-            val numRadius = radius * 0.72f
+            val numRadius = radius * 0.71f
 
             drawIntoCanvas { canvas ->
                 for (h in 1..12) {
@@ -358,6 +354,30 @@ internal fun StandByRoundAnalogClock(
     }
 }
 
+/**
+ * Apple SF Pro Rounded-inspired dial numeral paint: medium weight + soft round-capped stroke
+ * to smooth out corners and terminals on analog clock dials.
+ */
+internal fun makeStandByDialNumeralPaint(
+    colorInt: Int,
+    textSizePx: Float
+): Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = colorInt
+    textSize = textSizePx
+    textAlign = Paint.Align.CENTER
+    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    style = Paint.Style.FILL_AND_STROKE
+    strokeWidth = textSizePx * 0.048f
+    strokeJoin = Paint.Join.ROUND
+    strokeCap = Paint.Cap.ROUND
+    letterSpacing = -0.04f
+}
+
+/**
+ * Authentic Apple Watch / StandBy analog hands: thin short stem near the center hub
+ * stepping into a thick rounded pill/capsule blade for both hour and minute hands,
+ * plus a crisp thin orange second hand with hollow center hub.
+ */
 internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawStandByHands(
     now: LocalDateTime,
     cx: Float,
@@ -371,30 +391,51 @@ internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawStandByHands(
     val minuteFloat = now.minute + now.second / 60f
     val secondFloat = now.second.toFloat()
 
+    // Helper to draw an Apple StandBy stepped stem + capsule paddle hand
+    fun drawPaddleHand(angleRad: Double, bladeStartRatio: Float, bladeEndRatio: Float, bladeWidth: Float) {
+        val cosA = cos(angleRad).toFloat()
+        val sinA = sin(angleRad).toFloat()
+        val stemEndR = radius * (bladeStartRatio + 0.02f)
+        val bladeStartR = radius * bladeStartRatio
+        val bladeEndR = radius * bladeEndRatio
+
+        // Thin stem from hub to blade
+        drawLine(
+            color = handColor,
+            start = center,
+            end = Offset(cx + stemEndR * cosA, cy + stemEndR * sinA),
+            strokeWidth = (radius * 0.024f).coerceIn(2f, 4.8f),
+            cap = StrokeCap.Round
+        )
+        // Thick rounded capsule blade
+        drawLine(
+            color = handColor,
+            start = Offset(cx + bladeStartR * cosA, cy + bladeStartR * sinA),
+            end = Offset(cx + bladeEndR * cosA, cy + bladeEndR * sinA),
+            strokeWidth = bladeWidth,
+            cap = StrokeCap.Round
+        )
+    }
+
+    // Hour hand (short wide capsule paddle)
     val hourAngle = (hourFloat * 30.0 - 90.0) * PI / 180.0
-    drawLine(
-        color = handColor,
-        start = center,
-        end = Offset(
-            cx + (radius * 0.50f * cos(hourAngle)).toFloat(),
-            cy + (radius * 0.50f * sin(hourAngle)).toFloat()
-        ),
-        strokeWidth = (radius * 0.068f).coerceIn(4f, 12f),
-        cap = StrokeCap.Round
+    drawPaddleHand(
+        angleRad = hourAngle,
+        bladeStartRatio = 0.16f,
+        bladeEndRatio = 0.50f,
+        bladeWidth = (radius * 0.072f).coerceIn(4.5f, 13.5f)
     )
 
+    // Minute hand (long sleek capsule paddle)
     val minAngle = (minuteFloat * 6.0 - 90.0) * PI / 180.0
-    drawLine(
-        color = handColor,
-        start = center,
-        end = Offset(
-            cx + (radius * 0.78f * cos(minAngle)).toFloat(),
-            cy + (radius * 0.78f * sin(minAngle)).toFloat()
-        ),
-        strokeWidth = (radius * 0.048f).coerceIn(3f, 9f),
-        cap = StrokeCap.Round
+    drawPaddleHand(
+        angleRad = minAngle,
+        bladeStartRatio = 0.16f,
+        bladeEndRatio = 0.80f,
+        bladeWidth = (radius * 0.058f).coerceIn(3.8f, 11.5f)
     )
 
+    // Second hand (crisp thin Apple Orange needle with counterweight tail)
     val secAngle = (secondFloat * 6.0 - 90.0) * PI / 180.0
     val tailAngle = secAngle + PI
     drawLine(
@@ -404,16 +445,17 @@ internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawStandByHands(
             cy + (radius * 0.16f * sin(tailAngle)).toFloat()
         ),
         end = Offset(
-            cx + (radius * 0.86f * cos(secAngle)).toFloat(),
-            cy + (radius * 0.86f * sin(secAngle)).toFloat()
+            cx + (radius * 0.88f * cos(secAngle)).toFloat(),
+            cy + (radius * 0.88f * sin(secAngle)).toFloat()
         ),
-        strokeWidth = (radius * 0.018f).coerceIn(1.5f, 3.6f),
+        strokeWidth = (radius * 0.017f).coerceIn(1.5f, 3.4f),
         cap = StrokeCap.Round
     )
 
-    drawCircle(color = handColor, radius = (radius * 0.055f).coerceIn(4f, 10f), center = center)
+    // Hollow Apple center hub: white outer ring -> orange inner ring -> black pinhole
+    drawCircle(color = handColor, radius = (radius * 0.056f).coerceIn(4f, 10.5f), center = center)
     drawCircle(color = accentColor, radius = (radius * 0.038f).coerceIn(3f, 7f), center = center)
-    drawCircle(color = Color.Black, radius = (radius * 0.018f).coerceIn(1.5f, 3.5f), center = center)
+    drawCircle(color = Color.Black, radius = (radius * 0.017f).coerceIn(1.5f, 3.4f), center = center)
 }
 
 @Composable

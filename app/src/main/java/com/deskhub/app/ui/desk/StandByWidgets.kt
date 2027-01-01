@@ -37,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -68,77 +69,85 @@ fun WeatherWidgetCard(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 20.dp, vertical = 14.dp),
+            .padding(horizontal = 20.dp, vertical = 18.dp),
         contentAlignment = Alignment.Center
     ) {
-        val tempSp = min(maxWidth.value * 0.34f, maxHeight.value * 0.42f).coerceIn(52f, 118f).sp
-        val citySp = (tempSp.value * 0.24f).coerceIn(16f, 26f).sp
-        val detailSp = (tempSp.value * 0.19f).coerceIn(14f, 22f).sp
+        val tempSp = min(maxWidth.value * 0.44f, maxHeight.value * 0.44f).coerceIn(64f, 140f).sp
+        val citySp = (tempSp.value * 0.21f).coerceIn(15f, 24f).sp
+        val detailSp = (tempSp.value * 0.19f).coerceIn(14f, 23f).sp
+        val cardWidth = min(maxWidth.value, maxHeight.value * 1.15f).coerceAtLeast(160f).dp
 
         Column(
-            verticalArrangement = Arrangement.Center,
+            modifier = Modifier
+                .width(cardWidth)
+                .fillMaxHeight(),
+            verticalArrangement = Arrangement.SpaceBetween,
             horizontalAlignment = Alignment.Start
         ) {
-            // City + iOS location arrow
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
+            // Top section: City + iOS location arrow + huge bold temperature
+            Column(horizontalAlignment = Alignment.Start) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text(
+                        text = weather.city,
+                        fontSize = citySp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = primaryColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.NearMe,
+                        contentDescription = null,
+                        tint = primaryColor,
+                        modifier = Modifier.size((citySp.value * 0.85f).dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(2.dp))
+
                 Text(
-                    text = weather.city,
-                    fontSize = citySp,
+                    text = weather.currentTempC?.let { "${it}°" } ?: "--°",
+                    fontSize = tempSp,
+                    fontWeight = FontWeight.Medium,
+                    color = primaryColor,
+                    letterSpacing = (-3).sp,
+                    lineHeight = (tempSp.value * 0.96f).sp,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+
+            // Bottom section: separated weather icon + condition + high/low temps
+            Column(horizontalAlignment = Alignment.Start) {
+                val (wIcon, iconTint) = weatherIconAndTint(weather.conditionType, isNightRed)
+                Icon(
+                    imageVector = wIcon,
+                    contentDescription = weather.conditionLabel,
+                    tint = iconTint,
+                    modifier = Modifier.size((detailSp.value * 1.40f).dp)
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = weather.error ?: weather.conditionLabel,
+                    fontSize = detailSp,
                     fontWeight = FontWeight.SemiBold,
                     color = primaryColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Icon(
-                    imageVector = Icons.Rounded.NearMe,
-                    contentDescription = null,
-                    tint = primaryColor,
-                    modifier = Modifier.size((citySp.value * 0.85f).dp)
-                )
-            }
-
-            // Huge crisp temperature
-            Text(
-                text = weather.currentTempC?.let { "${it}°" } ?: "--°",
-                fontSize = tempSp,
-                fontWeight = FontWeight.Light,
-                color = primaryColor,
-                letterSpacing = (-3).sp,
-                maxLines = 1,
-                softWrap = false
-            )
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            // Weather icon + condition
-            val (wIcon, iconTint) = weatherIconAndTint(weather.conditionType, isNightRed)
-            Icon(
-                imageVector = wIcon,
-                contentDescription = weather.conditionLabel,
-                tint = iconTint,
-                modifier = Modifier.size((detailSp.value * 1.45f).dp)
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = weather.error ?: weather.conditionLabel,
-                fontSize = detailSp,
-                fontWeight = FontWeight.Medium,
-                color = primaryColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (weather.maxTempC != null && weather.minTempC != null) {
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = "最高 ${weather.maxTempC}°  最低 ${weather.minTempC}°",
-                    fontSize = (detailSp.value * 0.90f).sp,
-                    fontWeight = FontWeight.Normal,
-                    color = secondaryColor,
-                    maxLines = 1
-                )
+                if (weather.maxTempC != null && weather.minTempC != null) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "最高 ${weather.maxTempC}°  最低 ${weather.minTempC}°",
+                        fontSize = (detailSp.value * 0.92f).sp,
+                        fontWeight = FontWeight.Medium,
+                        color = secondaryColor,
+                        maxLines = 1
+                    )
+                }
             }
         }
     }
@@ -183,71 +192,62 @@ fun CalendarWidgetCard(
     // Sunday = 0, Monday = 1, ... Saturday = 6
     val startOffset = firstDayOfMonth.dayOfWeek.value % 7
     val daysInMonth = yearMonth.lengthOfMonth()
-    val lunarStr = remember(today) { formatLunarDate(today) }
 
-    val accentColor = if (isNightRed) Color(0xFFFF453A) else Color(0xFFFF453A)
-    val primaryColor = if (isNightRed) Color(0xFFFF453A) else Color.White
-    val weekdayColor = if (isNightRed) Color(0x88FF453A) else Color(0x88FFFFFF)
+    val accentColor = Color(0xFFFF453A)
+    val weekdayTextColor = if (isNightRed) Color(0xFFFF453A) else Color.White
+    val weekendTextColor = if (isNightRed) Color(0x70FF453A) else Color(0x6BFFFFFF)
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         contentAlignment = Alignment.Center
     ) {
         val compact = maxHeight < 210.dp
-        val headerSp = if (compact) 15.sp else 19.sp
-        val daySp = if (compact) 11.sp else 13.sp
-        val cellSize = if (compact) 22.dp else 28.dp
+        val headerSp = if (compact) 16.sp else 20.sp
+        val daySp = if (compact) 11.5.sp else 14.sp
+        val cellSize = if (compact) 23.dp else 30.dp
+        val calWidth = min(maxWidth.value, maxHeight.value * 1.25f).coerceAtLeast(180f).dp
 
         Column(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .width(calWidth)
+                .fillMaxHeight(),
             verticalArrangement = Arrangement.Center
         ) {
-            // Month + Lunar date header
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = "${today.monthValue}月",
-                    fontSize = headerSp,
-                    fontWeight = FontWeight.Bold,
-                    color = accentColor
-                )
-                if (lunarStr.isNotBlank()) {
-                    Text(
-                        text = lunarStr,
-                        fontSize = (headerSp.value * 0.76f).sp,
-                        fontWeight = FontWeight.Medium,
-                        color = weekdayColor
-                    )
-                }
-            }
+            // Month header only (no lunar text, matching Apple StandBy monthly calendar)
+            Text(
+                text = "${today.monthValue}月",
+                fontSize = headerSp,
+                fontWeight = FontWeight.Bold,
+                color = accentColor,
+                modifier = Modifier.padding(start = 6.dp)
+            )
 
             Spacer(modifier = Modifier.height(if (compact) 6.dp else 10.dp))
 
-            // Weekday Header (日 一 二 三 四 五 六)
+            // Weekday Header (日 一 二 三 四 五 六) — Mon-Fri bright white, Sun & Sat dimmed
             val weekdays = listOf("日", "一", "二", "三", "四", "五", "六")
             Row(modifier = Modifier.fillMaxWidth()) {
-                weekdays.forEach { wd ->
+                weekdays.forEachIndexed { idx, wd ->
+                    val isWeekend = idx == 0 || idx == 6
                     Text(
                         text = wd,
-                        fontSize = (daySp.value * 0.9f).sp,
-                        fontWeight = FontWeight.Medium,
-                        color = weekdayColor,
+                        fontSize = (daySp.value * 0.92f).sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isWeekend) weekendTextColor else weekdayTextColor,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.weight(1f)
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(if (compact) 4.dp else 6.dp))
+            Spacer(modifier = Modifier.height(if (compact) 5.dp else 8.dp))
 
-            // Calendar Grid (up to 6 rows)
+            // Calendar Grid (up to 6 rows) — Mon-Fri bright white, Sun & Sat dimmed
             val totalCells = startOffset + daysInMonth
             val rows = (totalCells + 6) / 7
-            Column(verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 5.dp)) {
                 for (r in 0 until rows) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -255,6 +255,7 @@ fun CalendarWidgetCard(
                     ) {
                         for (c in 0 until 7) {
                             val dayNum = r * 7 + c - startOffset + 1
+                            val isWeekend = c == 0 || c == 6
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
@@ -277,8 +278,12 @@ fun CalendarWidgetCard(
                                         Text(
                                             text = dayNum.toString(),
                                             fontSize = daySp,
-                                            fontWeight = if (isToday) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (isToday) Color.White else primaryColor,
+                                            fontWeight = if (isToday) FontWeight.Bold else FontWeight.SemiBold,
+                                            color = when {
+                                                isToday -> Color.White
+                                                isWeekend -> weekendTextColor
+                                                else -> weekdayTextColor
+                                            },
                                             textAlign = TextAlign.Center
                                         )
                                     }
@@ -477,32 +482,35 @@ fun BigDateWidgetCard(
         val map = arrayOf("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
         map[(today.dayOfWeek.value - 1).coerceIn(0, 6)].toCharArray().map { it.toString() }
     }
-    val topColor = if (isNightRed) Color(0x99FF453A) else Color(0xB3A5B4FC)
+    val topColor = if (isNightRed) Color(0x99FF453A) else Color(0x9EFFFFFF)
     val dayColor = if (isNightRed) Color(0xFFFF453A) else Color.White
     val weekColor = if (isNightRed) Color(0xFFFF453A) else Color(0xFFFF5E4D)
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 18.dp, vertical = 14.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         contentAlignment = Alignment.Center
     ) {
-        val daySp = min(maxWidth.value * 0.44f, maxHeight.value * 0.56f).coerceIn(48f, 136f).sp
-        val topSp = (daySp.value * 0.21f).coerceIn(13f, 24f).sp
-        val weekSp = (daySp.value * 0.24f).coerceIn(14f, 28f).sp
+        val daySp = min(maxWidth.value * 0.50f, maxHeight.value * 0.56f).coerceIn(60f, 154f).sp
+        val topSp = (daySp.value * 0.30f).coerceIn(19f, 36f).sp
+        val weekSp = (daySp.value * 0.28f).coerceIn(18f, 34f).sp
 
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
+            // Wider YYYY年M月 header spanning cleanly wider than the day + weekday row below
             Text(
                 text = yearMonthStr,
                 fontSize = topSp,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Medium,
                 color = topColor,
-                maxLines = 1
+                letterSpacing = 1.5.sp,
+                maxLines = 1,
+                modifier = Modifier.graphicsLayer(scaleX = 1.08f)
             )
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(6.dp))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center
@@ -510,15 +518,20 @@ fun BigDateWidgetCard(
                 Text(
                     text = dayStr,
                     fontSize = daySp,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
                     color = dayColor,
                     letterSpacing = (-3).sp,
+                    lineHeight = (daySp.value * 0.96f).sp,
                     maxLines = 1,
-                    softWrap = false
+                    softWrap = false,
+                    modifier = Modifier.graphicsLayer(
+                        scaleX = 0.90f,
+                        scaleY = 1.18f
+                    )
                 )
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(6.dp))
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     weekdayChars.forEach { ch ->
@@ -527,7 +540,7 @@ fun BigDateWidgetCard(
                             fontSize = weekSp,
                             fontWeight = FontWeight.Bold,
                             color = weekColor,
-                            lineHeight = (weekSp.value * 1.05f).sp
+                            lineHeight = (weekSp.value * 1.08f).sp
                         )
                     }
                 }
@@ -556,46 +569,73 @@ fun DateLunarCalendarWidgetCard(
 
     val amber = if (isNightRed) Color(0xFFFF453A) else Color(0xFFFFA500)
     val primary = if (isNightRed) Color(0xFFFF453A) else Color.White
-    val dim = if (isNightRed) Color(0x88FF453A) else Color(0x88FFFFFF)
+    val dim = if (isNightRed) Color(0x70FF453A) else Color(0x6BFFFFFF)
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
     ) {
-        val compact = maxHeight < 210.dp
-        val bigDaySp = if (compact) 40.sp else 62.sp
-        val calDaySp = if (compact) 9.sp else 11.sp
-        val cellH = if (compact) 15.dp else 19.dp
+        val compact = maxHeight < 220.dp
+        val topHeaderSp = min(maxHeight.value * 0.085f, maxWidth.value * 0.11f).coerceIn(16f, 26f).sp
+        val bigDaySp = min(maxHeight.value * 0.30f, maxWidth.value * 0.38f).coerceIn(54f, 108f).sp
+        val lunarSp = (bigDaySp.value * 0.21f).coerceIn(11f, 18f).sp
+        val calDaySp = if (compact) 9.5.sp else 11.sp
+        val cellH = if (compact) 15.dp else 18.dp
+        val cardWidth = min(maxWidth.value, maxHeight.value * 1.15f).coerceAtLeast(165f).dp
 
         Column(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .width(cardWidth)
+                .fillMaxHeight(),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Top: 週三 4月 / giant "1" + vertical lunar date
+            // Top: large 週三 4月 + giant stretched day numeral + crisp vertical lunar date
             Column {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(weekShort, fontSize = if (compact) 13.sp else 18.sp, fontWeight = FontWeight.Bold, color = amber)
-                    Text("${today.monthValue}月", fontSize = if (compact) 13.sp else 18.sp, fontWeight = FontWeight.SemiBold, color = dim)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    Text(
+                        text = weekShort,
+                        fontSize = topHeaderSp,
+                        fontWeight = FontWeight.Bold,
+                        color = amber
+                    )
+                    Text(
+                        text = "${today.monthValue}月",
+                        fontSize = topHeaderSp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = dim
+                    )
                 }
+                Spacer(modifier = Modifier.height(2.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = today.dayOfMonth.toString(),
                         fontSize = bigDaySp,
                         fontWeight = FontWeight.Bold,
                         color = primary,
-                        lineHeight = bigDaySp
+                        lineHeight = (bigDaySp.value * 0.94f).sp,
+                        letterSpacing = (-2).sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.graphicsLayer(
+                            scaleX = 0.92f,
+                            scaleY = 1.14f
+                        )
                     )
                     if (lunarPure.isNotBlank()) {
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Column {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                             lunarPure.take(4).forEach { ch ->
                                 Text(
                                     text = ch.toString(),
-                                    fontSize = if (compact) 9.sp else 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = primary.copy(alpha = 0.85f),
-                                    lineHeight = if (compact) 10.sp else 13.sp
+                                    fontSize = lunarSp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = primary.copy(alpha = 0.92f),
+                                    lineHeight = (lunarSp.value * 1.06f).sp
                                 )
                             }
                         }
@@ -603,12 +643,41 @@ fun DateLunarCalendarWidgetCard(
                 }
             }
 
-            // Bottom: Compact Monthly Calendar with amber circle on today
+            // Bottom: mini month|lunar header + Compact Monthly Calendar with Mon-Fri bright white, Sat/Sun dimmed
             Column {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(start = 4.dp, bottom = 3.dp)
+                ) {
+                    Text(
+                        text = "${today.monthValue}月",
+                        fontSize = (calDaySp.value * 1.05f).sp,
+                        fontWeight = FontWeight.Bold,
+                        color = amber
+                    )
+                    if (lunarPure.isNotBlank()) {
+                        Text(
+                            text = "|  $lunarPure",
+                            fontSize = (calDaySp.value * 0.95f).sp,
+                            fontWeight = FontWeight.Medium,
+                            color = dim
+                        )
+                    }
+                }
+
                 val weekdays = listOf("日", "一", "二", "三", "四", "五", "六")
                 Row(modifier = Modifier.fillMaxWidth()) {
-                    weekdays.forEach { wd ->
-                        Text(wd, fontSize = calDaySp, color = dim, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+                    weekdays.forEachIndexed { idx, wd ->
+                        val isWeekend = idx == 0 || idx == 6
+                        Text(
+                            text = wd,
+                            fontSize = calDaySp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isWeekend) dim else primary,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
                 val rows = (startOffset + daysInMonth + 6) / 7
@@ -616,6 +685,7 @@ fun DateLunarCalendarWidgetCard(
                     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         for (c in 0 until 7) {
                             val d = r * 7 + c - startOffset + 1
+                            val isWeekend = c == 0 || c == 6
                             Box(modifier = Modifier.weight(1f).height(cellH), contentAlignment = Alignment.Center) {
                                 if (d in 1..daysInMonth) {
                                     val isToday = d == today.dayOfMonth
@@ -626,8 +696,12 @@ fun DateLunarCalendarWidgetCard(
                                         Text(
                                             text = d.toString(),
                                             fontSize = calDaySp,
-                                            fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal,
-                                            color = if (isToday) Color.Black else primary
+                                            fontWeight = if (isToday) FontWeight.Bold else FontWeight.SemiBold,
+                                            color = when {
+                                                isToday -> Color.Black
+                                                isWeekend -> dim
+                                                else -> primary
+                                            }
                                         )
                                     }
                                 }
