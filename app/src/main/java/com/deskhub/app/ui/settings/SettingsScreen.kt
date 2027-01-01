@@ -431,19 +431,35 @@ private fun DisplayAndLayoutSection(
         Spacer(modifier = Modifier.height(12.dp))
 
         if (settings.displayMode == DisplayMode.SPLIT) {
-            // Symmetric Left & Right Slot Selectors (either side can be ANY widget!)
+            // Symmetric Left & Right Slot Selectors — auto-swaps if you pick what's on the opposite side so they never duplicate!
             ChipSelectorRow(
                 label = "左側卡片（雙欄）",
                 options = SlotWidget.entries.map { it to it.label },
                 selected = settings.leftSlotWidget,
-                onSelect = { w -> onUpdate { it.copy(leftSlotWidget = w) } }
+                onSelect = { w ->
+                    onUpdate {
+                        if (w == it.rightSlotWidget) {
+                            it.copy(leftSlotWidget = w, rightSlotWidget = it.leftSlotWidget)
+                        } else {
+                            it.copy(leftSlotWidget = w)
+                        }
+                    }
+                }
             )
             Spacer(modifier = Modifier.height(10.dp))
             ChipSelectorRow(
                 label = "右側卡片（雙欄）",
                 options = SlotWidget.entries.map { it to it.label },
                 selected = settings.rightSlotWidget,
-                onSelect = { w -> onUpdate { it.copy(rightSlotWidget = w) } }
+                onSelect = { w ->
+                    onUpdate {
+                        if (w == it.leftSlotWidget) {
+                            it.copy(rightSlotWidget = w, leftSlotWidget = it.rightSlotWidget)
+                        } else {
+                            it.copy(rightSlotWidget = w)
+                        }
+                    }
+                }
             )
         } else if (settings.displayMode == DisplayMode.CLOCK) {
             ChipSelectorRow(

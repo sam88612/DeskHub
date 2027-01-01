@@ -55,6 +55,7 @@ data class UpdateUiState(
     val release: ReleaseInfo? = null,
     val downloadedApk: File? = null,
     val needsInstallPermission: Boolean = false,
+    val showPromptDialog: Boolean = false,
     val statusMessage: String? = null
 )
 
@@ -562,11 +563,9 @@ class DeskHubViewModel(application: Application) : AndroidViewModel(application)
                 _updateUi.value = _updateUi.value.copy(
                     isChecking = false,
                     release = release,
+                    showPromptDialog = release.isNewer,
                     statusMessage = msg
                 )
-                if (release.isNewer) {
-                    showBanner("发现 DeskHub 新版本 ${release.tagName}，可在设置中一键更新")
-                }
             }.onFailure { ex ->
                 _updateUi.value = _updateUi.value.copy(
                     isChecking = false,
@@ -574,6 +573,11 @@ class DeskHubViewModel(application: Application) : AndroidViewModel(application)
                 )
             }
         }
+    }
+
+    fun dismissUpdateDialog() {
+        if (_updateUi.value.isDownloading) return
+        _updateUi.value = _updateUi.value.copy(showPromptDialog = false)
     }
 
     fun downloadAndInstallUpdate() {
@@ -716,18 +720,32 @@ class DeskHubViewModel(application: Application) : AndroidViewModel(application)
 
     fun cycleLeftSlotWidget(step: Int) {
         val all = SlotWidget.entries
-        val idx = all.indexOf(settings.value.leftSlotWidget).coerceAtLeast(0)
-        val next = all[(idx + step + all.size) % all.size]
-        updateSettings { it.copy(leftSlotWidget = next) }
-        showBanner("左側卡片：${next.label}")
+        val other = settings.value.rightSlotWidget
+        var idx = all.indexOf(settings.value.leftSlotWidget).coerceAtLeast(0)
+        repeat(all.size) {
+            idx = (idx + step + all.size) % all.size
+            if (all[idx] != other) {
+                val next = all[idx]
+                updateSettings { it.copy(leftSlotWidget = next) }
+                showBanner("左側卡片：${next.label}")
+                return
+            }
+        }
     }
 
     fun cycleRightSlotWidget(step: Int) {
         val all = SlotWidget.entries
-        val idx = all.indexOf(settings.value.rightSlotWidget).coerceAtLeast(0)
-        val next = all[(idx + step + all.size) % all.size]
-        updateSettings { it.copy(rightSlotWidget = next) }
-        showBanner("右側卡片：${next.label}")
+        val other = settings.value.leftSlotWidget
+        var idx = all.indexOf(settings.value.rightSlotWidget).coerceAtLeast(0)
+        repeat(all.size) {
+            idx = (idx + step + all.size) % all.size
+            if (all[idx] != other) {
+                val next = all[idx]
+                updateSettings { it.copy(rightSlotWidget = next) }
+                showBanner("右側卡片：${next.label}")
+                return
+            }
+        }
     }
 
     fun swapSplitSlots() {

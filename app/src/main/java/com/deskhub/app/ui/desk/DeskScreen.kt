@@ -185,7 +185,6 @@ fun DeskScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .safeDrawingPadding()
                                 .verticalSwipeStepper(onStep = onCycleFullClock)
                         ) {
                             AnimatedContent(
@@ -221,8 +220,7 @@ fun DeskScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .safeDrawingPadding()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
                             horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             StandBySlotStack(

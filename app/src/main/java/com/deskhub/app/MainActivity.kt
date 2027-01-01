@@ -311,6 +311,16 @@ class MainActivity : ComponentActivity() {
                         onOpenSettings = { showSettings = true }
                     )
                 }
+
+                if (updateUi.showPromptDialog && updateUi.release != null) {
+                    com.deskhub.app.ui.desk.UpdateAvailableDialog(
+                        updateUi = updateUi,
+                        onDownloadAndInstall = { viewModel.downloadAndInstallUpdate() },
+                        onRetryInstall = { viewModel.retryInstallDownloadedApk() },
+                        onOpenPermissionSettings = { viewModel.openInstallPermissionSettings() },
+                        onDismiss = { viewModel.dismissUpdateDialog() }
+                    )
+                }
             }
         }
     }
@@ -349,6 +359,15 @@ class MainActivity : ComponentActivity() {
 
     private fun enableImmersiveFullscreen() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
         val controller = WindowInsetsControllerCompat(window, window.decorView)
         controller.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
