@@ -67,22 +67,19 @@ import com.deskhub.app.BuildConfig
 import com.deskhub.app.UpdateUiState
 import com.deskhub.app.battery.BatteryState
 import com.deskhub.app.battery.WebhookLogEntry
-import com.deskhub.app.data.ClockStyle
 import com.deskhub.app.data.ClockTheme
-import com.deskhub.app.data.DarkSleepMode
 import com.deskhub.app.data.DeskHubSettings
 import com.deskhub.app.data.DisplayMode
+import com.deskhub.app.data.FullClockStyle
 import com.deskhub.app.data.PhotoSource
+import com.deskhub.app.data.SlotWidget
 import com.deskhub.app.data.SmartHomeIcon
 import com.deskhub.app.data.SmartHomeTile
 import com.deskhub.app.data.SmartPlugPreset
-import com.deskhub.app.data.StandByWidget
-import com.deskhub.app.photos.GooglePhotosPickerClient
+import com.deskhub.app.photos.DeskPhoto
 import com.deskhub.app.sensor.LightReading
-import com.deskhub.app.ui.desk.CalendarWidgetCard
-import com.deskhub.app.ui.desk.DeskClockDisplay
-import com.deskhub.app.ui.desk.SmartHomeWidgetCard
-import com.deskhub.app.ui.desk.WeatherWidgetCard
+import com.deskhub.app.ui.desk.FullScreenStandByClock
+import com.deskhub.app.ui.desk.StandBySlotStack
 import com.deskhub.app.ui.theme.DeskColors
 import com.deskhub.app.weather.WeatherState
 import kotlin.math.roundToInt
@@ -294,8 +291,16 @@ private fun DisplayAndLayoutSection(
 ) {
     var cityInput by remember(settings.weatherCity) { mutableStateOf(settings.weatherCity) }
 
-    // 1. Live Mini StandBy Thumbnail Preview + Left/Right Swap!
-    SettingsCard(title = "桌面即時預覽（橫屏效果）") {
+    // 1. Live Mini StandBy Thumbnail Preview + Symmetric Left/Right Slot Pickers!
+    SettingsCard(title = "iPhone StandBy 即時預覽與版面") {
+        Text(
+            text = "手勢技巧：主頁「左右滑」切換雙欄 / 相簿 / 大時鐘；雙欄左右各自「上下滑」換卡片；全螢幕大時鐘「長按」直接進入換色換樣式！",
+            fontSize = 11.sp,
+            color = DeskColors.TextSecondary,
+            lineHeight = 16.sp
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+
         // Live mini phone preview frame
         Box(
             modifier = Modifier
@@ -308,16 +313,13 @@ private fun DisplayAndLayoutSection(
         ) {
             when (settings.displayMode) {
                 DisplayMode.CLOCK -> {
-                    DeskClockDisplay(
-                        style = settings.clockStyle,
+                    FullScreenStandByClock(
+                        style = settings.fullClockStyle,
                         theme = settings.clockTheme,
                         isNightRedActive = false,
                         use24Hour = settings.use24HourFormat,
-                        showSeconds = settings.showSeconds,
                         showNextAlarm = settings.showNextAlarmBadge,
-                        battery = battery,
-                        light = light,
-                        compact = true
+                        weather = weather
                     )
                 }
                 DisplayMode.PHOTO_FRAME -> {
@@ -332,66 +334,46 @@ private fun DisplayAndLayoutSection(
                     }
                 }
                 DisplayMode.SPLIT -> {
-                    val clockMini: @Composable (Modifier) -> Unit = { m ->
-                        Box(
-                            modifier = m
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(Color(0xFF07090D))
-                                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
-                        ) {
-                            DeskClockDisplay(
-                                style = settings.clockStyle,
-                                theme = settings.clockTheme,
-                                isNightRedActive = false,
-                                use24Hour = settings.use24HourFormat,
-                                showSeconds = settings.showSeconds,
-                                showNextAlarm = false,
-                                battery = battery,
-                                light = light,
-                                compact = true
-                            )
-                        }
-                    }
-                    val widgetMini: @Composable (Modifier) -> Unit = { m ->
-                        Box(
-                            modifier = m
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(Color(0xFF07090D))
-                                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
-                        ) {
-                            when (settings.activeRightWidget) {
-                                StandByWidget.WEATHER -> WeatherWidgetCard(
-                                    weather = weather,
-                                    isNightRed = false,
-                                    onRefresh = {}
-                                )
-                                StandByWidget.CALENDAR -> CalendarWidgetCard(isNightRed = false)
-                                StandByWidget.SMART_HOME -> SmartHomeWidgetCard(
-                                    tiles = settings.smartHomeTiles,
-                                    isNightRed = false,
-                                    onToggleTile = {}
-                                )
-                                StandByWidget.PHOTOS -> Box(
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text("電子相簿", fontSize = 13.sp, color = DeskColors.AccentTeal)
-                                }
-                            }
-                        }
-                    }
-
                     Row(
                         modifier = Modifier.fillMaxSize(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (settings.swapSplitSides) {
-                            widgetMini(Modifier.weight(1f).fillMaxHeight())
-                            clockMini(Modifier.weight(1f).fillMaxHeight())
-                        } else {
-                            clockMini(Modifier.weight(1f).fillMaxHeight())
-                            widgetMini(Modifier.weight(1f).fillMaxHeight())
-                        }
+                        StandBySlotStack(
+                            widget = settings.leftSlotWidget,
+                            theme = settings.clockTheme,
+                            weather = weather,
+                            tiles = settings.smartHomeTiles,
+                            photos = emptyList<DeskPhoto>(),
+                            slideshowIntervalSec = settings.slideshowIntervalSec,
+                            use24Hour = settings.use24HourFormat,
+                            isNightRed = false,
+                            onCycleWidget = {},
+                            onRefreshWeather = {},
+                            onToggleTile = {},
+                            showIndicatorDots = false,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(20.dp))
+                        )
+                        StandBySlotStack(
+                            widget = settings.rightSlotWidget,
+                            theme = settings.clockTheme,
+                            weather = weather,
+                            tiles = settings.smartHomeTiles,
+                            photos = emptyList<DeskPhoto>(),
+                            slideshowIntervalSec = settings.slideshowIntervalSec,
+                            use24Hour = settings.use24HourFormat,
+                            isNightRed = false,
+                            onCycleWidget = {},
+                            onRefreshWeather = {},
+                            onToggleTile = {},
+                            showIndicatorDots = false,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(20.dp))
+                        )
                     }
                 }
             }
@@ -405,14 +387,21 @@ private fun DisplayAndLayoutSection(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text("顯示模式", fontSize = 13.sp, color = DeskColors.TextSecondary)
+            Text("主頁分頁（也可左右滑切換）", fontSize = 13.sp, color = DeskColors.TextSecondary)
             if (settings.displayMode == DisplayMode.SPLIT) {
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
                         .background(Color(0xFF1F334F))
                         .border(1.dp, DeskColors.AccentBlue, RoundedCornerShape(50))
-                        .clickable { onUpdate { it.copy(swapSplitSides = !it.swapSplitSides) } }
+                        .clickable {
+                            onUpdate {
+                                it.copy(
+                                    leftSlotWidget = it.rightSlotWidget,
+                                    rightSlotWidget = it.leftSlotWidget
+                                )
+                            }
+                        }
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -431,9 +420,9 @@ private fun DisplayAndLayoutSection(
         ChipSelectorRow(
             label = "",
             options = listOf(
-                DisplayMode.SPLIT to "雙欄（時鐘 + 卡片）",
-                DisplayMode.CLOCK to "全螢幕大時鐘",
-                DisplayMode.PHOTO_FRAME to "全螢幕相簿"
+                DisplayMode.SPLIT to "雙欄小工具",
+                DisplayMode.PHOTO_FRAME to "全螢幕相簿",
+                DisplayMode.CLOCK to "全螢幕大時鐘"
             ),
             selected = settings.displayMode,
             onSelect = { m -> onUpdate { it.copy(displayMode = m) } }
@@ -441,42 +430,32 @@ private fun DisplayAndLayoutSection(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Left & Right side clearly split so user knows which is which!
-        val clockSideLabel = if (settings.displayMode != DisplayMode.SPLIT) {
-            "時鐘樣式"
-        } else if (settings.swapSplitSides) {
-            "右側：時鐘樣式"
-        } else {
-            "左側：時鐘樣式"
-        }
-        val widgetSideLabel = if (settings.swapSplitSides) "左側：小工具卡片" else "右側：小工具卡片"
-
-        ChipSelectorRow(
-            label = clockSideLabel,
-            options = listOf(
-                ClockStyle.STANDBY_BUBBLE to "泡泡大字",
-                ClockStyle.STANDBY_SQUARE to "方形指針",
-                ClockStyle.STANDBY_ROUND to "圓形指針",
-                ClockStyle.STANDBY_FLOAT to "漸層大字",
-                ClockStyle.FLIP to "質感翻頁",
-                ClockStyle.MINIMAL to "極簡細體"
-            ),
-            selected = settings.clockStyle,
-            onSelect = { s -> onUpdate { it.copy(clockStyle = s) } }
-        )
-
         if (settings.displayMode == DisplayMode.SPLIT) {
+            // Symmetric Left & Right Slot Selectors (either side can be ANY widget!)
+            ChipSelectorRow(
+                label = "左側卡片（雙欄）",
+                options = SlotWidget.entries.map { it to it.label },
+                selected = settings.leftSlotWidget,
+                onSelect = { w -> onUpdate { it.copy(leftSlotWidget = w) } }
+            )
             Spacer(modifier = Modifier.height(10.dp))
             ChipSelectorRow(
-                label = widgetSideLabel,
-                options = StandByWidget.entries.map { it to it.label },
-                selected = settings.activeRightWidget,
-                onSelect = { w -> onUpdate { it.copy(activeRightWidget = w) } }
+                label = "右側卡片（雙欄）",
+                options = SlotWidget.entries.map { it to it.label },
+                selected = settings.rightSlotWidget,
+                onSelect = { w -> onUpdate { it.copy(rightSlotWidget = w) } }
+            )
+        } else if (settings.displayMode == DisplayMode.CLOCK) {
+            ChipSelectorRow(
+                label = "全螢幕大時鐘（5 款 iPhone 待機樣式）",
+                options = FullClockStyle.entries.map { it to it.label },
+                selected = settings.fullClockStyle,
+                onSelect = { st -> onUpdate { it.copy(fullClockStyle = st) } }
             )
         }
 
         Spacer(modifier = Modifier.height(10.dp))
-        // Color Theme Swatches
+        // 6 Color Theme Swatches
         Text("主題配色", fontSize = 13.sp, color = DeskColors.TextSecondary)
         Spacer(modifier = Modifier.height(6.dp))
         Row(
@@ -488,10 +467,11 @@ private fun DisplayAndLayoutSection(
             ClockTheme.entries.forEach { theme ->
                 val selected = theme == settings.clockTheme
                 val dotColor = when (theme) {
-                    ClockTheme.CLASSIC_WHITE -> Color(0xFFF1F5F9)
-                    ClockTheme.WARM_AMBER -> Color(0xFFFF9F0A)
                     ClockTheme.OCEAN_BLUE -> Color(0xFF5AC8FA)
+                    ClockTheme.MINT_GREEN -> Color(0xFF87E59D)
+                    ClockTheme.WARM_AMBER -> Color(0xFFFF9F0A)
                     ClockTheme.NEON_ROSE -> Color(0xFFBF5AF2)
+                    ClockTheme.CLASSIC_WHITE -> Color(0xFFF1F5F9)
                     ClockTheme.NIGHT_RED -> Color(0xFFFF453A)
                 }
                 Row(

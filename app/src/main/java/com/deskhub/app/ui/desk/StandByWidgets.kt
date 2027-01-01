@@ -69,16 +69,16 @@ fun WeatherWidgetCard(
         modifier = modifier
             .fillMaxSize()
             .clickable(onClick = onRefresh)
-            .padding(horizontal = 20.dp, vertical = 16.dp),
-        contentAlignment = Alignment.CenterStart
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        contentAlignment = Alignment.Center
     ) {
         val tempSp = min(maxWidth.value * 0.34f, maxHeight.value * 0.42f).coerceIn(52f, 118f).sp
         val citySp = (tempSp.value * 0.24f).coerceIn(16f, 26f).sp
         val detailSp = (tempSp.value * 0.19f).coerceIn(14f, 22f).sp
 
         Column(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.Center
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.Start
         ) {
             // City + iOS location arrow
             Row(
@@ -462,3 +462,182 @@ private fun SmartHomeTileButton(
         }
     }
 }
+
+/**
+ * Images 4 & 5 left side: Big Date Card ("2027年1月" + giant bold "23" + vertical coral-red "星期日").
+ */
+@Composable
+fun BigDateWidgetCard(
+    isNightRed: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val today = rememberCurrentDateTime().toLocalDate()
+    val yearMonthStr = "${today.year}年${today.monthValue}月"
+    val dayStr = today.dayOfMonth.toString()
+    val weekdayChars = remember(today) {
+        val map = arrayOf("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
+        map[(today.dayOfWeek.value - 1).coerceIn(0, 6)].toCharArray().map { it.toString() }
+    }
+    val topColor = if (isNightRed) Color(0x99FF453A) else Color(0xB3A5B4FC)
+    val dayColor = if (isNightRed) Color(0xFFFF453A) else Color.White
+    val weekColor = if (isNightRed) Color(0xFFFF453A) else Color(0xFFFF5E4D)
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = 18.dp, vertical = 14.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        val daySp = min(maxWidth.value * 0.44f, maxHeight.value * 0.56f).coerceIn(48f, 136f).sp
+        val topSp = (daySp.value * 0.21f).coerceIn(13f, 24f).sp
+        val weekSp = (daySp.value * 0.24f).coerceIn(14f, 28f).sp
+
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = yearMonthStr,
+                fontSize = topSp,
+                fontWeight = FontWeight.SemiBold,
+                color = topColor,
+                maxLines = 1
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    text = dayStr,
+                    fontSize = daySp,
+                    fontWeight = FontWeight.Bold,
+                    color = dayColor,
+                    letterSpacing = (-3).sp,
+                    maxLines = 1,
+                    softWrap = false
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    weekdayChars.forEach { ch ->
+                        Text(
+                            text = ch,
+                            fontSize = weekSp,
+                            fontWeight = FontWeight.Bold,
+                            color = weekColor,
+                            lineHeight = (weekSp.value * 1.05f).sp
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Image 1 left side: Combined Big Date + Vertical Lunar Date + Compact Monthly Calendar with amber highlight.
+ */
+@Composable
+fun DateLunarCalendarWidgetCard(
+    isNightRed: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val today = rememberCurrentDateTime().toLocalDate()
+    val weekShort = remember(today) {
+        val map = arrayOf("週一", "週二", "週三", "週四", "週五", "週六", "週日")
+        map[(today.dayOfWeek.value - 1).coerceIn(0, 6)]
+    }
+    val lunarPure = remember(today) { formatLunarDate(today).removePrefix("農曆 ").trim() }
+    val yearMonth = YearMonth.of(today.year, today.month)
+    val startOffset = yearMonth.atDay(1).dayOfWeek.value % 7
+    val daysInMonth = yearMonth.lengthOfMonth()
+
+    val amber = if (isNightRed) Color(0xFFFF453A) else Color(0xFFFFA500)
+    val primary = if (isNightRed) Color(0xFFFF453A) else Color.White
+    val dim = if (isNightRed) Color(0x88FF453A) else Color(0x88FFFFFF)
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+    ) {
+        val compact = maxHeight < 210.dp
+        val bigDaySp = if (compact) 40.sp else 62.sp
+        val calDaySp = if (compact) 9.sp else 11.sp
+        val cellH = if (compact) 15.dp else 19.dp
+
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            // Top: 週三 4月 / giant "1" + vertical lunar date
+            Column {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(weekShort, fontSize = if (compact) 13.sp else 18.sp, fontWeight = FontWeight.Bold, color = amber)
+                    Text("${today.monthValue}月", fontSize = if (compact) 13.sp else 18.sp, fontWeight = FontWeight.SemiBold, color = dim)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = today.dayOfMonth.toString(),
+                        fontSize = bigDaySp,
+                        fontWeight = FontWeight.Bold,
+                        color = primary,
+                        lineHeight = bigDaySp
+                    )
+                    if (lunarPure.isNotBlank()) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Column {
+                            lunarPure.take(4).forEach { ch ->
+                                Text(
+                                    text = ch.toString(),
+                                    fontSize = if (compact) 9.sp else 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = primary.copy(alpha = 0.85f),
+                                    lineHeight = if (compact) 10.sp else 13.sp
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Bottom: Compact Monthly Calendar with amber circle on today
+            Column {
+                val weekdays = listOf("日", "一", "二", "三", "四", "五", "六")
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    weekdays.forEach { wd ->
+                        Text(wd, fontSize = calDaySp, color = dim, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+                    }
+                }
+                val rows = (startOffset + daysInMonth + 6) / 7
+                for (r in 0 until rows) {
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        for (c in 0 until 7) {
+                            val d = r * 7 + c - startOffset + 1
+                            Box(modifier = Modifier.weight(1f).height(cellH), contentAlignment = Alignment.Center) {
+                                if (d in 1..daysInMonth) {
+                                    val isToday = d == today.dayOfMonth
+                                    Box(
+                                        modifier = if (isToday) Modifier.size(cellH).clip(CircleShape).background(amber) else Modifier,
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = d.toString(),
+                                            fontSize = calDaySp,
+                                            fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (isToday) Color.Black else primary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+

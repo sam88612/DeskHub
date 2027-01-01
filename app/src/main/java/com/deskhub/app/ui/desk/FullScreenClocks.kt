@@ -1,0 +1,649 @@
+package com.deskhub.app.ui.desk
+
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.Typeface
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Alarm
+import androidx.compose.material.icons.rounded.NearMe
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.deskhub.app.data.ClockTheme
+import com.deskhub.app.data.FullClockStyle
+import com.deskhub.app.weather.WeatherState
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.min
+import kotlin.math.sin
+
+@Composable
+fun FullScreenStandByClock(
+    style: FullClockStyle,
+    theme: ClockTheme,
+    isNightRedActive: Boolean,
+    use24Hour: Boolean,
+    showNextAlarm: Boolean,
+    weather: WeatherState,
+    modifier: Modifier = Modifier
+) {
+    val now = rememberCurrentDateTime()
+    val nextAlarm = if (showNextAlarm) rememberNextSystemAlarmText() else null
+    val palette = remember(theme, isNightRedActive) { paletteFor(theme, isNightRedActive) }
+
+    val hourStr = if (use24Hour) "%02d".format(now.hour) else {
+        val h12 = now.hour % 12
+        "%d".format(if (h12 == 0) 12 else h12)
+    }
+    val minStr = "%02d".format(now.minute)
+
+    when (style) {
+        FullClockStyle.ANALOG_WIDE -> AnalogWideStandByClock(
+            now = now,
+            palette = palette,
+            isNightRed = isNightRedActive,
+            modifier = modifier
+        )
+        FullClockStyle.DIGITAL_TALL -> DigitalTallStandByClock(
+            now = now,
+            hour = hourStr,
+            minute = minStr,
+            weather = weather,
+            nextAlarm = nextAlarm,
+            palette = palette,
+            isNightRed = isNightRedActive,
+            modifier = modifier
+        )
+        FullClockStyle.WORLD_MAP -> WorldMapStandByClock(
+            hour = "%02d".format(now.hour),
+            minute = minStr,
+            city = weather.city,
+            palette = palette,
+            isNightRed = isNightRedActive,
+            modifier = modifier
+        )
+        FullClockStyle.SOLAR -> SolarStandByClock(
+            hour = hourStr,
+            minute = minStr,
+            theme = theme,
+            isNightRed = isNightRedActive,
+            modifier = modifier
+        )
+        FullClockStyle.FLOAT_BUBBLE -> FloatBubbleStandByClock(
+            hour = hourStr,
+            minute = minStr,
+            nextAlarm = nextAlarm,
+            palette = palette,
+            isNightRed = isNightRedActive,
+            modifier = modifier
+        )
+    }
+}
+
+/**
+ * Image 6 #1: Apple StandBy Full-Width Analog Clock — ticks hugging the wide rectangular bezel,
+ * bold 12/3/6/9, red date badge inside right dial ("31 週日"), white hands, orange second hand.
+ */
+@Composable
+private fun AnalogWideStandByClock(
+    now: LocalDateTime,
+    palette: StandByPalette,
+    isNightRed: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val shortDay = remember(now.toLocalDate()) {
+        now.format(DateTimeFormatter.ofPattern("d E", Locale.TRADITIONAL_CHINESE))
+            .replace("星期", "週")
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .padding(10.dp)
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val cx = w / 2f
+            val cy = h / 2f
+            val halfW = w * 0.47f
+            val halfH = h * 0.46f
+            val minHalf = min(halfW, halfH)
+
+            // 60 rectangular bezel ticks
+            for (i in 0 until 60) {
+                val angle = (i * 6.0 - 90.0) * PI / 180.0
+                val cosA = cos(angle)
+                val sinA = sin(angle)
+                val dx = if (abs(cosA) > 1e-6) halfW / abs(cosA) else Double.MAX_VALUE
+                val dy = if (abs(sinA) > 1e-6) halfH / abs(sinA) else Double.MAX_VALUE
+                val edgeDist = min(dx, dy).toFloat()
+
+                val isHour = i % 5 == 0
+                val isCardinal = i % 15 == 0
+                val len = when {
+                    isCardinal -> minHalf * 0.14f
+                    isHour -> minHalf * 0.24f
+                    else -> minHalf * 0.08f
+                }
+                val inner = (edgeDist - len).coerceAtLeast(minHalf * 0.25f)
+                val strokeW = if (isHour) 3.2.dp.toPx() else 1.4.dp.toPx()
+                val col = if (isHour) palette.gradientTop else palette.gradientTop.copy(alpha = 0.30f)
+
+                drawLine(
+                    color = col,
+                    start = Offset(cx + (inner * cosA).toFloat(), cy + (inner * sinA).toFloat()),
+                    end = Offset(cx + (edgeDist * cosA).toFloat(), cy + (edgeDist * sinA).toFloat()),
+                    strokeWidth = strokeW,
+                    cap = StrokeCap.Round
+                )
+            }
+
+            // 12, 3, 6, 9 numerals
+            val numPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = palette.gradientTop.toArgb()
+                textSize = minHalf * 0.34f
+                textAlign = Paint.Align.CENTER
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            }
+            val fm = numPaint.fontMetrics
+            val ty = -(fm.ascent + fm.descent) / 2f
+
+            // Date label (e.g. "31 週日") on right inside the dial
+            val datePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = (if (isNightRed) Color(0xFFFF453A) else Color(0xFFFF453A)).toArgb()
+                textSize = minHalf * 0.16f
+                textAlign = Paint.Align.CENTER
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            }
+
+            drawIntoCanvas { canvas ->
+                val nc = canvas.nativeCanvas
+                nc.drawText("12", cx, cy - halfH * 0.68f + ty, numPaint)
+                nc.drawText("6", cx, cy + halfH * 0.68f + ty, numPaint)
+                nc.drawText("9", cx - halfW * 0.72f, cy + ty, numPaint)
+                nc.drawText("3", cx + halfW * 0.72f, cy + ty, numPaint)
+                nc.drawText(shortDay, cx + halfW * 0.42f, cy + ty * 0.6f, datePaint)
+            }
+
+            drawStandByHands(
+                now = now,
+                cx = cx,
+                cy = cy,
+                radius = minHalf * 1.05f,
+                handColor = palette.gradientTop,
+                accentColor = palette.accent
+            )
+        }
+    }
+}
+
+/**
+ * Image 3 (y5j2pf.jpg) & Image 6 #2: Apple StandBy Tall Digital Clock — giant condensed bold
+ * numerals on the left + crisp right column showing Weekday+Day, Live Temp, and Next Alarm.
+ */
+@Composable
+private fun DigitalTallStandByClock(
+    now: LocalDateTime,
+    hour: String,
+    minute: String,
+    weather: WeatherState,
+    nextAlarm: String?,
+    palette: StandByPalette,
+    isNightRed: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val weekText = remember(now.toLocalDate()) {
+        now.format(DateTimeFormatter.ofPattern("E", Locale.TRADITIONAL_CHINESE)).replace("星期", "週")
+    }
+    val dayNum = now.dayOfMonth.toString()
+    val digitColor = if (isNightRed) Color(0xFFFF453A) else palette.bubbleLight
+    val whiteColor = if (isNightRed) Color(0xCCFF453A) else Color.White
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .padding(horizontal = 22.dp, vertical = 14.dp)
+    ) {
+        val isWide = maxWidth > maxHeight * 1.1f
+        val infoSp = (min(maxWidth.value, maxHeight.value) * 0.085f).coerceIn(16f, 28f).sp
+
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Left: Tall condensed bold digits drawn on Canvas for authentic Apple StandBy aspect ratio
+            Canvas(
+                modifier = Modifier
+                    .weight(if (isWide) 0.72f else 0.66f)
+                    .fillMaxHeight()
+            ) {
+                val timeText = "$hour:$minute"
+                val h = size.height
+                val w = size.width
+                val fontSizePx = min(h * 0.86f, w / (timeText.length * 0.44f)).coerceIn(80f, h * 0.92f)
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = digitColor.toArgb()
+                    textSize = fontSizePx
+                    textScaleX = 0.70f // Tall condensed StandBy Digital look
+                    typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                    textAlign = Paint.Align.CENTER
+                    style = Paint.Style.FILL_AND_STROKE
+                    strokeWidth = fontSizePx * 0.032f
+                    strokeJoin = Paint.Join.ROUND
+                    strokeCap = Paint.Cap.ROUND
+                }
+                val fm = paint.fontMetrics
+                val baseline = h / 2f - (fm.ascent + fm.descent) / 2f
+                drawIntoCanvas { canvas ->
+                    canvas.nativeCanvas.drawText(timeText, w / 2f, baseline, paint)
+                }
+            }
+
+            Spacer(modifier = Modifier.width(12.dp))
+
+            // Right: Crisp stacked info column (週日 23 / 32°C / ⏰ 上午6:50)
+            Column(
+                modifier = Modifier
+                    .weight(if (isWide) 0.28f else 0.34f)
+                    .fillMaxHeight()
+                    .padding(vertical = 12.dp),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = weekText,
+                            fontSize = infoSp,
+                            fontWeight = FontWeight.Bold,
+                            color = digitColor,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = dayNum,
+                            fontSize = infoSp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = whiteColor,
+                            maxLines = 1
+                        )
+                    }
+                    weather.currentTempC?.let { temp ->
+                        Text(
+                            text = "${temp}°C",
+                            fontSize = infoSp,
+                            fontWeight = FontWeight.Medium,
+                            color = whiteColor,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                if (!nextAlarm.isNullOrBlank()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.Alarm,
+                            contentDescription = "鬧鐘",
+                            tint = digitColor,
+                            modifier = Modifier.size((infoSp.value * 0.95f).dp)
+                        )
+                        Text(
+                            text = nextAlarm,
+                            fontSize = (infoSp.value * 0.85f).sp,
+                            fontWeight = FontWeight.Medium,
+                            color = whiteColor,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Image 6 #3: Apple StandBy World Map Clock — dot-matrix continents, glowing golden city pins,
+ * sweeping day/night curve, and bottom-left location + crisp time.
+ */
+@Composable
+private fun WorldMapStandByClock(
+    hour: String,
+    minute: String,
+    city: String,
+    palette: StandByPalette,
+    isNightRed: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val dotActive = if (isNightRed) Color(0xAAFF453A) else Color(0xD8E2E8F0)
+    val dotDim = if (isNightRed) Color(0x33FF453A) else Color(0x3394A3B8)
+    val pinColor = if (isNightRed) Color(0xFFFF453A) else Color(0xFFFF9F0A)
+    val textColor = if (isNightRed) Color(0xFFFF453A) else Color.White
+
+    // Stylized 28x13 world continent dot-matrix mask (1 = land)
+    val mapMask = remember {
+        listOf(
+            "0011111100000011111111110000",
+            "0111111110001111111111111100",
+            "0111111100011111111111111110",
+            "0011111000011111111111111000",
+            "0001110000011111111111110000",
+            "0000111000001111110111100000",
+            "0000011110001111100011000000",
+            "0000001111000111000001100000",
+            "0000001110000111000000111000",
+            "0000001100000010000000111100",
+            "0000001000000000000000011100",
+            "0000000000000000000000000100"
+        )
+    }
+
+    // Golden city markers (normalized x, y on the dot-matrix canvas)
+    val cityPins = remember {
+        listOf(
+            0.18f to 0.36f, // San Francisco
+            0.27f to 0.33f, // New York
+            0.47f to 0.28f, // London
+            0.52f to 0.32f, // Paris / Rome
+            0.79f to 0.44f, // Taipei
+            0.84f to 0.36f, // Tokyo
+            0.85f to 0.78f  // Sydney
+        )
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .padding(horizontal = 20.dp, vertical = 14.dp)
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val cols = mapMask[0].length
+            val rows = mapMask.size
+            val mapW = size.width * 0.94f
+            val mapH = size.height * 0.86f
+            val startX = (size.width - mapW) / 2f
+            val startY = (size.height - mapH) / 2f
+            val stepX = mapW / (cols - 1)
+            val stepY = mapH / (rows - 1)
+            val dotR = min(stepX, stepY) * 0.22f
+
+            // Subtle day/night sine terminator wave
+            val wavePath = Path()
+            val segments = 40
+            for (s in 0..segments) {
+                val t = s / segments.toFloat()
+                val wx = startX + t * mapW
+                val wy = startY + mapH * (0.48f - 0.32f * sin(t * 2f * PI.toFloat() - 0.6f))
+                if (s == 0) wavePath.moveTo(wx, wy) else wavePath.lineTo(wx, wy)
+            }
+            drawPath(
+                path = wavePath,
+                color = dotActive.copy(alpha = 0.28f),
+                style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round)
+            )
+
+            // Draw continent dot matrix
+            for (r in 0 until rows) {
+                for (c in 0 until cols) {
+                    if (mapMask[r][c] == '1') {
+                        val x = startX + c * stepX
+                        val y = startY + r * stepY
+                        val isBrightHalf = c > cols * 0.42f
+                        drawCircle(
+                            color = if (isBrightHalf) dotActive else dotDim,
+                            radius = dotR,
+                            center = Offset(x, y)
+                        )
+                    }
+                }
+            }
+
+            // Golden glowing city pins
+            cityPins.forEach { (nx, ny) ->
+                val px = startX + nx * mapW
+                val py = startY + ny * mapH
+                drawCircle(color = pinColor.copy(alpha = 0.30f), radius = dotR * 3.0f, center = Offset(px, py))
+                drawCircle(color = pinColor, radius = dotR * 1.6f, center = Offset(px, py))
+            }
+        }
+
+        // Bottom-left City + Time overlay (just like Image 6 #3: "↗ 三重區 / 11:50")
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 8.dp, bottom = 6.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.NearMe,
+                    contentDescription = null,
+                    tint = pinColor,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = city,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = pinColor,
+                    maxLines = 1
+                )
+            }
+            Text(
+                text = "$hour:$minute",
+                fontSize = 42.sp,
+                fontWeight = FontWeight.Bold,
+                color = textColor,
+                letterSpacing = (-1).sp,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+/**
+ * Image 6 #4: Apple StandBy Solar Clock — luminous multi-tone soft atmospheric gradient backdrop
+ * with glowing clean typography.
+ */
+@Composable
+private fun SolarStandByClock(
+    hour: String,
+    minute: String,
+    theme: ClockTheme,
+    isNightRed: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val effective = if (isNightRed) ClockTheme.NIGHT_RED else theme
+    val (bgColors, digitColor) = when (effective) {
+        ClockTheme.MINT_GREEN -> listOf(Color(0xFF7CA854), Color(0xFF5FA2A4), Color(0xFF8CB153)) to Color(0xFF8EFF8E)
+        ClockTheme.OCEAN_BLUE -> listOf(Color(0xFF234D8C), Color(0xFF3E88C7), Color(0xFF1A3A6E)) to Color(0xFF9BE2FF)
+        ClockTheme.WARM_AMBER -> listOf(Color(0xFFB34D22), Color(0xFFE08B3C), Color(0xFF8C3618)) to Color(0xFFFFE09E)
+        ClockTheme.NEON_ROSE -> listOf(Color(0xFF6B2A8E), Color(0xFFC44D8D), Color(0xFF471C6E)) to Color(0xFFFFB5E8)
+        ClockTheme.CLASSIC_WHITE -> listOf(Color(0xFF4A5568), Color(0xFF718096), Color(0xFF2D3748)) to Color(0xFFFFFFFF)
+        ClockTheme.NIGHT_RED -> listOf(Color(0xFF2B0707), Color(0xFF4A0D0D), Color(0xFF1A0404)) to Color(0xFFFF453A)
+    }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .background(
+                Brush.linearGradient(
+                    colors = bgColors,
+                    start = Offset(0f, 0f),
+                    end = Offset(1200f, 800f)
+                )
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        val digitSp = min(maxWidth.value * 0.23f, maxHeight.value * 0.44f).coerceIn(52f, 140f).sp
+        Text(
+            text = "$hour:$minute",
+            fontSize = digitSp,
+            fontWeight = FontWeight.SemiBold,
+            color = digitColor,
+            letterSpacing = (-2).sp,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+
+/**
+ * Image 2 (pske02.jpg) & Image 6 #5: Apple StandBy Float / Bubble Clock — chunky rounded digits
+ * with authentic translucent SCREEN overlap glow where adjacent digits intersect + glossy colon spheres.
+ */
+@Composable
+private fun FloatBubbleStandByClock(
+    hour: String,
+    minute: String,
+    nextAlarm: String?,
+    palette: StandByPalette,
+    isNightRed: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val m1 = minute.firstOrNull()?.toString().orEmpty()
+    val m2 = minute.getOrNull(1)?.toString().orEmpty()
+    val hChars = hour.toCharArray().map { it.toString() }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .padding(horizontal = 8.dp, vertical = 6.dp)
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val digitCount = hChars.size + 2
+            val fontSizePx = min(w / (digitCount * 0.64f), h * 0.88f).coerceIn(85f, h * 0.94f)
+            val roundStrokePx = fontSizePx * 0.095f
+            val baseTypeface = Typeface.create("sans-serif", Typeface.BOLD)
+
+            fun makeBubblePaint(colorInt: Int, blendScreen: Boolean = false): Paint =
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = colorInt
+                    textSize = fontSizePx
+                    typeface = baseTypeface
+                    textAlign = Paint.Align.CENTER
+                    style = Paint.Style.FILL_AND_STROKE
+                    strokeWidth = roundStrokePx
+                    strokeJoin = Paint.Join.ROUND
+                    strokeCap = Paint.Cap.ROUND
+                    if (blendScreen) {
+                        xfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
+                    }
+                }
+
+            val pDark = makeBubblePaint(palette.bubbleDark.toArgb(), blendScreen = false)
+            val pLight = makeBubblePaint(palette.bubbleLight.toArgb(), blendScreen = true)
+
+            val fm = pDark.fontMetrics
+            val baselineY = h / 2f - (fm.ascent + fm.descent) / 2f
+            val stepX = fontSizePx * 0.52f
+            val totalSpan = stepX * (digitCount - 1)
+            val startX = w / 2f - totalSpan / 2f
+
+            data class BubbleDigit(val ch: String, val paint: Paint, val tilt: Float, val yShift: Float)
+
+            val digits = mutableListOf<BubbleDigit>()
+            if (hChars.size == 1) {
+                digits += BubbleDigit(hChars[0], pLight, -3.5f, 0f)
+                digits += BubbleDigit(m1, pDark, 2.5f, fontSizePx * 0.015f)
+                digits += BubbleDigit(m2, pLight, -2.0f, 0f)
+            } else {
+                digits += BubbleDigit(hChars[0], pDark, -3.5f, 0f)
+                digits += BubbleDigit(hChars[1], pLight, 2.0f, fontSizePx * 0.012f)
+                digits += BubbleDigit(m1, pDark, -2.0f, fontSizePx * 0.015f)
+                digits += BubbleDigit(m2, pLight, 2.5f, 0f)
+            }
+
+            drawIntoCanvas { canvas ->
+                val nc = canvas.nativeCanvas
+                // Use offscreen layer so PorterDuff.Mode.SCREEN blends digits cleanly against black
+                val saveLayer = nc.saveLayer(0f, 0f, w, h, null)
+                digits.forEachIndexed { idx, d ->
+                    val cx = startX + idx * stepX
+                    val cy = baselineY + d.yShift
+                    nc.save()
+                    nc.rotate(d.tilt, cx, h / 2f)
+                    nc.drawText(d.ch, cx, cy, d.paint)
+                    nc.restore()
+                }
+                nc.restoreToCount(saveLayer)
+            }
+
+            // Floating 3D glossy spherical colon dots
+            val colonX = startX + (hChars.size - 0.50f) * stepX
+            val sphereR = (fontSizePx * 0.115f).coerceIn(10f, 50f)
+            val dotOffsetY = fontSizePx * 0.19f
+            val sphereColors = if (isNightRed) {
+                listOf(Color(0xFFFF8A80), Color(0xFFD32F2F), Color(0xFF7B1010))
+            } else {
+                listOf(Color(0xFFFFFFFF), Color(0xFFDCE2EB), Color(0xFFA2AEBF))
+            }
+            listOf(h / 2f - dotOffsetY, h / 2f + dotOffsetY).forEach { dotY ->
+                drawCircle(
+                    color = Color.Black.copy(alpha = 0.25f),
+                    radius = sphereR * 1.06f,
+                    center = Offset(colonX + sphereR * 0.08f, dotY + sphereR * 0.12f)
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = sphereColors,
+                        center = Offset(colonX - sphereR * 0.30f, dotY - sphereR * 0.32f),
+                        radius = sphereR * 1.55f
+                    ),
+                    radius = sphereR,
+                    center = Offset(colonX, dotY)
+                )
+            }
+        }
+
+        if (!nextAlarm.isNullOrBlank()) {
+            NextAlarmBadge(
+                alarmText = nextAlarm,
+                isNightRed = isNightRed,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 22.dp, bottom = 10.dp)
+            )
+        }
+    }
+}

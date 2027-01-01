@@ -8,12 +8,13 @@ import com.deskhub.app.battery.BatteryGuardService
 import com.deskhub.app.battery.BatteryState
 import com.deskhub.app.battery.ChargeCommand
 import com.deskhub.app.battery.WebhookLogEntry
-import com.deskhub.app.data.ClockStyle
+import com.deskhub.app.data.ClockTheme
 import com.deskhub.app.data.DeskHubSettings
 import com.deskhub.app.data.DisplayMode
+import com.deskhub.app.data.FullClockStyle
+import com.deskhub.app.data.SlotWidget
 import com.deskhub.app.data.SmartHomeTile
 import com.deskhub.app.data.SmartPlugPreset
-import com.deskhub.app.data.StandByWidget
 import com.deskhub.app.gemini.GeminiToolExecutor
 import com.deskhub.app.gemini.VoiceAssistantManager
 import com.deskhub.app.gemini.VoiceState
@@ -713,19 +714,50 @@ class DeskHubViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun cycleRightWidget(step: Int) {
-        val all = StandByWidget.entries
-        val idx = all.indexOf(settings.value.activeRightWidget).coerceAtLeast(0)
+    fun cycleLeftSlotWidget(step: Int) {
+        val all = SlotWidget.entries
+        val idx = all.indexOf(settings.value.leftSlotWidget).coerceAtLeast(0)
         val next = all[(idx + step + all.size) % all.size]
-        updateSettings { it.copy(activeRightWidget = next) }
+        updateSettings { it.copy(leftSlotWidget = next) }
+        showBanner("左側卡片：${next.label}")
+    }
+
+    fun cycleRightSlotWidget(step: Int) {
+        val all = SlotWidget.entries
+        val idx = all.indexOf(settings.value.rightSlotWidget).coerceAtLeast(0)
+        val next = all[(idx + step + all.size) % all.size]
+        updateSettings { it.copy(rightSlotWidget = next) }
         showBanner("右側卡片：${next.label}")
     }
 
-    fun cycleClockStyle(step: Int) {
-        val all = ClockStyle.entries
-        val idx = all.indexOf(settings.value.clockStyle).coerceAtLeast(0)
+    fun swapSplitSlots() {
+        updateSettings {
+            it.copy(
+                leftSlotWidget = it.rightSlotWidget,
+                rightSlotWidget = it.leftSlotWidget
+            )
+        }
+    }
+
+    fun cycleFullClockStyle(step: Int) {
+        val all = FullClockStyle.entries
+        val idx = all.indexOf(settings.value.fullClockStyle).coerceAtLeast(0)
         val next = all[(idx + step + all.size) % all.size]
-        updateSettings { it.copy(clockStyle = next) }
+        updateSettings { it.copy(fullClockStyle = next) }
+    }
+
+    fun cycleClockTheme() {
+        val all = ClockTheme.entries
+        val idx = all.indexOf(settings.value.clockTheme).coerceAtLeast(0)
+        val next = all[(idx + 1) % all.size]
+        updateSettings { it.copy(clockTheme = next) }
+    }
+
+    fun cycleDisplayPage(step: Int) {
+        val pages = listOf(DisplayMode.SPLIT, DisplayMode.PHOTO_FRAME, DisplayMode.CLOCK)
+        val idx = pages.indexOf(settings.value.displayMode).coerceAtLeast(0)
+        val next = pages[(idx + step + pages.size) % pages.size]
+        updateSettings { it.copy(displayMode = next) }
     }
 
     fun toggleSmartHomeTile(tile: SmartHomeTile) {

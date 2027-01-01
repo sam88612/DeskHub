@@ -283,8 +283,11 @@ class MainActivity : ComponentActivity() {
                         partialTranscript = partialTranscript,
                         statusBanner = statusBanner,
                         onSwitchMode = { mode -> viewModel.updateSettings { it.copy(displayMode = mode) } },
-                        onCycleClockStyle = { step -> viewModel.cycleClockStyle(step) },
-                        onCycleRightWidget = { step -> viewModel.cycleRightWidget(step) },
+                        onCycleDisplayPage = { step -> viewModel.cycleDisplayPage(step) },
+                        onCycleLeftSlot = { step -> viewModel.cycleLeftSlotWidget(step) },
+                        onCycleRightSlot = { step -> viewModel.cycleRightSlotWidget(step) },
+                        onCycleFullClock = { step -> viewModel.cycleFullClockStyle(step) },
+                        onCycleClockTheme = { viewModel.cycleClockTheme() },
                         onRefreshWeather = { viewModel.refreshWeather() },
                         onToggleSmartHomeTile = { tile -> viewModel.toggleSmartHomeTile(tile) },
                         onOpenGemini = {
@@ -304,7 +307,6 @@ class MainActivity : ComponentActivity() {
                         },
                         onSendGeminiText = { viewModel.sendGeminiPrompt(it) },
                         onDismissGemini = { viewModel.closeGeminiOverlay() },
-                        onManualSleep = { viewModel.enterManualSleep() },
                         onWakeFromSleep = { viewModel.wakeScreenTemporarily() },
                         onOpenSettings = { showSettings = true }
                     )

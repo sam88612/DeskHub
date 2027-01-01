@@ -6,11 +6,13 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,12 +28,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Schedule
@@ -50,7 +49,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -61,11 +59,13 @@ import androidx.compose.ui.unit.sp
 import com.deskhub.app.GeminiUiState
 import com.deskhub.app.ThermalProtectionState
 import com.deskhub.app.battery.BatteryState
+import com.deskhub.app.data.ClockTheme
 import com.deskhub.app.data.DarkSleepMode
 import com.deskhub.app.data.DeskHubSettings
 import com.deskhub.app.data.DisplayMode
+import com.deskhub.app.data.FullClockStyle
+import com.deskhub.app.data.SlotWidget
 import com.deskhub.app.data.SmartHomeTile
-import com.deskhub.app.data.StandByWidget
 import com.deskhub.app.gemini.VoiceState
 import com.deskhub.app.photos.DeskPhoto
 import com.deskhub.app.sensor.DarkRoomState
@@ -74,6 +74,7 @@ import com.deskhub.app.ui.theme.DeskColors
 import com.deskhub.app.weather.WeatherState
 import kotlinx.coroutines.delay
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun DeskScreen(
     settings: DeskHubSettings,
@@ -88,8 +89,11 @@ fun DeskScreen(
     partialTranscript: String,
     statusBanner: String?,
     onSwitchMode: (DisplayMode) -> Unit,
-    onCycleClockStyle: (Int) -> Unit,
-    onCycleRightWidget: (Int) -> Unit,
+    onCycleDisplayPage: (Int) -> Unit,
+    onCycleLeftSlot: (Int) -> Unit,
+    onCycleRightSlot: (Int) -> Unit,
+    onCycleFullClock: (Int) -> Unit,
+    onCycleClockTheme: () -> Unit,
     onRefreshWeather: () -> Unit,
     onToggleSmartHomeTile: (SmartHomeTile) -> Unit,
     onOpenGemini: () -> Unit,
@@ -97,19 +101,19 @@ fun DeskScreen(
     onStartVoice: () -> Unit,
     onSendGeminiText: (String) -> Unit,
     onDismissGemini: () -> Unit,
-    onManualSleep: () -> Unit,
     onWakeFromSleep: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
     var showControls by remember { mutableStateOf(true) }
+    var clockEditMode by remember { mutableStateOf(false) }
     var burnInStep by remember { mutableIntStateOf(0) }
 
     val config = LocalConfiguration.current
     val isLandscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     // Auto-hide controls after 6 seconds for a clean StandBy experience
-    LaunchedEffect(showControls) {
-        if (showControls) {
+    LaunchedEffect(showControls, clockEditMode) {
+        if (showControls && !clockEditMode) {
             delay(6000L)
             showControls = false
         }
@@ -124,7 +128,7 @@ fun DeskScreen(
     }
 
     val shiftOffsets = listOf(0 to 0, 3 to 2, 5 to -2, 2 to -4, -3 to -2, -5 to 2, -2 to 4, 2 to 3)
-    val (shiftX, shiftY) = if (settings.oledBurnInProtection) shiftOffsets[burnInStep] else 0 to 0
+    val (shiftX, shiftY) = if (settings.oledBurnInProtection && !clockEditMode) shiftOffsets[burnInStep] else 0 to 0
 
     // StandBy Night Red Mode automatically activates in dim rooms (lux <= 15) before full sleep
     val isNightRedActive = settings.nightRedModeInDimLight &&
@@ -138,13 +142,24 @@ fun DeskScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(DeskColors.PureBlack)
-            .clickable(
+            .background(if (clockEditMode) Color(0xFF1C1C1E) else DeskColors.PureBlack)
+            .horizontalSwipeStepper(
+                enabled = !clockEditMode && !showBlackoutOverlay && !geminiUi.visible,
+                onStep = onCycleDisplayPage
+            )
+            .combinedClickable(
                 interactionSource = remember { MutableInteractionSource() },
-                indication = null
-            ) {
-                showControls = !showControls
-            }
+                indication = null,
+                onClick = {
+                    if (!clockEditMode) showControls = !showControls
+                },
+                onLongClick = {
+                    if (settings.displayMode == DisplayMode.CLOCK && !showBlackoutOverlay) {
+                        clockEditMode = true
+                        showControls = false
+                    }
+                }
+            )
     ) {
         // Main Content Display
         Box(
@@ -154,24 +169,43 @@ fun DeskScreen(
         ) {
             when (settings.displayMode) {
                 DisplayMode.CLOCK -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .safeDrawingPadding()
-                            .verticalSwipeStepper(onStep = onCycleClockStyle)
-                    ) {
-                        DeskClockDisplay(
-                            style = settings.clockStyle,
+                    if (clockEditMode) {
+                        // Apple StandBy Long-Press Live Customizer (exact UX from Image 2 & Image 6!)
+                        StandByClockCustomizerView(
+                            style = settings.fullClockStyle,
                             theme = settings.clockTheme,
-                            isNightRedActive = isNightRedActive,
                             use24Hour = settings.use24HourFormat,
-                            showSeconds = settings.showSeconds,
                             showNextAlarm = settings.showNextAlarmBadge,
-                            battery = battery,
-                            light = light
+                            weather = weather,
+                            onCycleStyle = onCycleFullClock,
+                            onCycleTheme = onCycleClockTheme,
+                            onDone = { clockEditMode = false }
                         )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .safeDrawingPadding()
+                                .verticalSwipeStepper(onStep = onCycleFullClock)
+                        ) {
+                            AnimatedContent(
+                                targetState = settings.fullClockStyle,
+                                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                                label = "fullClockAnim"
+                            ) { style ->
+                                FullScreenStandByClock(
+                                    style = style,
+                                    theme = settings.clockTheme,
+                                    isNightRedActive = isNightRedActive,
+                                    use24Hour = settings.use24HourFormat,
+                                    showNextAlarm = settings.showNextAlarmBadge,
+                                    weather = weather
+                                )
+                            }
+                        }
                     }
                 }
+
                 DisplayMode.PHOTO_FRAME -> {
                     PhotoFrameView(
                         photos = photos,
@@ -180,43 +214,9 @@ fun DeskScreen(
                         use24Hour = settings.use24HourFormat
                     )
                 }
-                DisplayMode.SPLIT -> {
-                    val clockPane: @Composable (Modifier) -> Unit = { paneMod ->
-                        Box(
-                            modifier = paneMod
-                                .clip(RoundedCornerShape(28.dp))
-                                .background(Color.Black)
-                                .verticalSwipeStepper(onStep = onCycleClockStyle)
-                        ) {
-                            DeskClockDisplay(
-                                style = settings.clockStyle,
-                                theme = settings.clockTheme,
-                                isNightRedActive = isNightRedActive,
-                                use24Hour = settings.use24HourFormat,
-                                showSeconds = settings.showSeconds,
-                                showNextAlarm = settings.showNextAlarmBadge,
-                                battery = battery,
-                                light = light,
-                                compact = true
-                            )
-                        }
-                    }
-                    val widgetPane: @Composable (Modifier) -> Unit = { paneMod ->
-                        StandByRightWidgetStack(
-                            activeWidget = settings.activeRightWidget,
-                            weather = weather,
-                            tiles = settings.smartHomeTiles,
-                            photos = photos,
-                            slideshowIntervalSec = settings.slideshowIntervalSec,
-                            use24Hour = settings.use24HourFormat,
-                            isNightRed = isNightRedActive,
-                            onCycleWidget = onCycleRightWidget,
-                            onRefreshWeather = onRefreshWeather,
-                            onToggleTile = onToggleSmartHomeTile,
-                            modifier = paneMod
-                        )
-                    }
 
+                DisplayMode.SPLIT -> {
+                    // Symmetric Dual-Slot StandBy View: BOTH Left & Right slots can hold ANY widget!
                     if (isLandscape) {
                         Row(
                             modifier = Modifier
@@ -225,13 +225,34 @@ fun DeskScreen(
                                 .padding(horizontal = 16.dp, vertical = 12.dp),
                             horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            if (settings.swapSplitSides) {
-                                widgetPane(Modifier.weight(1f).fillMaxHeight())
-                                clockPane(Modifier.weight(1f).fillMaxHeight())
-                            } else {
-                                clockPane(Modifier.weight(1f).fillMaxHeight())
-                                widgetPane(Modifier.weight(1f).fillMaxHeight())
-                            }
+                            StandBySlotStack(
+                                widget = settings.leftSlotWidget,
+                                theme = settings.clockTheme,
+                                weather = weather,
+                                tiles = settings.smartHomeTiles,
+                                photos = photos,
+                                slideshowIntervalSec = settings.slideshowIntervalSec,
+                                use24Hour = settings.use24HourFormat,
+                                isNightRed = isNightRedActive,
+                                onCycleWidget = onCycleLeftSlot,
+                                onRefreshWeather = onRefreshWeather,
+                                onToggleTile = onToggleSmartHomeTile,
+                                modifier = Modifier.weight(1f).fillMaxHeight()
+                            )
+                            StandBySlotStack(
+                                widget = settings.rightSlotWidget,
+                                theme = settings.clockTheme,
+                                weather = weather,
+                                tiles = settings.smartHomeTiles,
+                                photos = photos,
+                                slideshowIntervalSec = settings.slideshowIntervalSec,
+                                use24Hour = settings.use24HourFormat,
+                                isNightRed = isNightRedActive,
+                                onCycleWidget = onCycleRightSlot,
+                                onRefreshWeather = onRefreshWeather,
+                                onToggleTile = onToggleSmartHomeTile,
+                                modifier = Modifier.weight(1f).fillMaxHeight()
+                            )
                         }
                     } else {
                         Column(
@@ -241,66 +262,82 @@ fun DeskScreen(
                                 .padding(start = 16.dp, end = 16.dp, top = 50.dp, bottom = 84.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            if (settings.swapSplitSides) {
-                                widgetPane(Modifier.weight(1.02f).fillMaxWidth())
-                                clockPane(Modifier.weight(0.98f).fillMaxWidth())
-                            } else {
-                                clockPane(Modifier.weight(0.98f).fillMaxWidth())
-                                widgetPane(Modifier.weight(1.02f).fillMaxWidth())
-                            }
+                            StandBySlotStack(
+                                widget = settings.leftSlotWidget,
+                                theme = settings.clockTheme,
+                                weather = weather,
+                                tiles = settings.smartHomeTiles,
+                                photos = photos,
+                                slideshowIntervalSec = settings.slideshowIntervalSec,
+                                use24Hour = settings.use24HourFormat,
+                                isNightRed = isNightRedActive,
+                                onCycleWidget = onCycleLeftSlot,
+                                onRefreshWeather = onRefreshWeather,
+                                onToggleTile = onToggleSmartHomeTile,
+                                modifier = Modifier.weight(1f).fillMaxWidth()
+                            )
+                            StandBySlotStack(
+                                widget = settings.rightSlotWidget,
+                                theme = settings.clockTheme,
+                                weather = weather,
+                                tiles = settings.smartHomeTiles,
+                                photos = photos,
+                                slideshowIntervalSec = settings.slideshowIntervalSec,
+                                use24Hour = settings.use24HourFormat,
+                                isNightRed = isNightRedActive,
+                                onCycleWidget = onCycleRightSlot,
+                                onRefreshWeather = onRefreshWeather,
+                                onToggleTile = onToggleSmartHomeTile,
+                                modifier = Modifier.weight(1f).fillMaxWidth()
+                            )
                         }
                     }
                 }
             }
         }
 
-        // Top-Right Telemetry Bar: Battery ring is hidden by default until tapped (or if alwaysShowBatteryRing is enabled)
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .safeDrawingPadding()
-                .padding(top = 10.dp, end = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (darkRoom.pendingCountdownSeconds != null) {
-                StatusPill(
-                    text = "房间变暗 · ${darkRoom.pendingCountdownSeconds}s 息屏",
-                    bg = Color(0xCC1C1C1E),
-                    fg = Color(0xFFFF9F0A)
-                )
-            }
-            if (thermal.isOverheating || thermal.shouldDimScreen) {
-                StatusPill(
-                    text = "高温保护 ${"%.1f".format(battery.temperatureCelsius)}°C",
-                    bg = Color(0xCC3A1414),
-                    fg = DeskColors.WarnAmber
-                )
-            }
-            if (voiceState == VoiceState.WAKE_STANDBY) {
-                StatusPill(
-                    text = "Gemini 待命",
-                    bg = Color(0xB3162836),
-                    fg = DeskColors.AccentTeal
-                )
-            }
-            val showBatteryRing = battery.levelPercent >= 0 &&
-                (settings.alwaysShowBatteryRing || showControls)
-            AnimatedVisibility(
-                visible = showBatteryRing,
-                enter = fadeIn(),
-                exit = fadeOut()
+        // Top-Right Telemetry Bar (hidden during clock edit mode; battery ring hidden by default until tapped)
+        if (!clockEditMode) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .safeDrawingPadding()
+                    .padding(top = 10.dp, end = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                StandByBatteryRing(
-                    battery = battery,
-                    isNightRed = isNightRedActive
-                )
+                if (darkRoom.pendingCountdownSeconds != null) {
+                    StatusPill(
+                        text = "房間變暗 · ${darkRoom.pendingCountdownSeconds}s 息屏",
+                        bg = Color(0xCC1C1C1E),
+                        fg = Color(0xFFFF9F0A)
+                    )
+                }
+                if (thermal.isOverheating || thermal.shouldDimScreen) {
+                    StatusPill(
+                        text = "高溫保護 ${"%.1f".format(battery.temperatureCelsius)}°C",
+                        bg = Color(0xCC3A1414),
+                        fg = DeskColors.WarnAmber
+                    )
+                }
+                val showBatteryRing = battery.levelPercent >= 0 &&
+                    (settings.alwaysShowBatteryRing || showControls)
+                AnimatedVisibility(
+                    visible = showBatteryRing,
+                    enter = fadeIn(),
+                    exit = fadeOut()
+                ) {
+                    StandByBatteryRing(
+                        battery = battery,
+                        isNightRed = isNightRedActive
+                    )
+                }
             }
         }
 
         // Floating toast banner
         AnimatedVisibility(
-            visible = statusBanner != null,
+            visible = statusBanner != null && !clockEditMode,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
@@ -319,7 +356,7 @@ fun DeskScreen(
 
         // Auto-hiding Floating Bottom Control Dock (4 clean buttons: Clock, Photos, Split, Settings — never scrolls)
         AnimatedVisibility(
-            visible = showControls && !showBlackoutOverlay && !geminiUi.visible,
+            visible = showControls && !clockEditMode && !showBlackoutOverlay && !geminiUi.visible,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
@@ -337,11 +374,11 @@ fun DeskScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 DockModeButton(
-                    icon = Icons.Rounded.Schedule,
-                    label = "時鐘",
+                    icon = Icons.Rounded.Dashboard,
+                    label = "雙欄",
                     showLabel = isLandscape,
-                    selected = settings.displayMode == DisplayMode.CLOCK,
-                    onClick = { onSwitchMode(DisplayMode.CLOCK) }
+                    selected = settings.displayMode == DisplayMode.SPLIT,
+                    onClick = { onSwitchMode(DisplayMode.SPLIT) }
                 )
                 DockModeButton(
                     icon = Icons.Rounded.PhotoLibrary,
@@ -351,11 +388,11 @@ fun DeskScreen(
                     onClick = { onSwitchMode(DisplayMode.PHOTO_FRAME) }
                 )
                 DockModeButton(
-                    icon = Icons.Rounded.Dashboard,
-                    label = "雙欄",
+                    icon = Icons.Rounded.Schedule,
+                    label = "大時鐘",
                     showLabel = isLandscape,
-                    selected = settings.displayMode == DisplayMode.SPLIT,
-                    onClick = { onSwitchMode(DisplayMode.SPLIT) }
+                    selected = settings.displayMode == DisplayMode.CLOCK,
+                    onClick = { onSwitchMode(DisplayMode.CLOCK) }
                 )
 
                 DockIconButton(
@@ -402,12 +439,12 @@ fun DeskScreen(
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "电池高温休眠保护中 (${"%.1f".format(battery.temperatureCelsius)}°C)",
+                            text = "電池高溫休眠保護中 (${"%.1f".format(battery.temperatureCelsius)}°C)",
                             fontSize = 13.sp,
                             color = Color(0x66FFB74D)
                         )
                         Text(
-                            text = "温度下降后自动恢复 · 轻触屏幕临时查看",
+                            text = "溫度下降後自動恢復 · 輕觸螢幕臨時查看",
                             fontSize = 11.sp,
                             color = Color(0x44FFFFFF)
                         )
@@ -418,9 +455,134 @@ fun DeskScreen(
     }
 }
 
+/**
+ * Apple StandBy Long-Press Live Clock Customizer (exact match to Image 2 & Image 6):
+ * - Top-right "完成" button
+ * - Centered scaled preview card (swipe vertically to switch between the 5 StandBy faces)
+ * - Bottom style label ("指針 / 數位 / 世界 / 太陽 / 浮動")
+ * - Bottom-right Color Swatch Circle button to cycle themes live
+ * - Right-side 5-dot vertical page indicator
+ */
 @Composable
-private fun StandByRightWidgetStack(
-    activeWidget: StandByWidget,
+private fun StandByClockCustomizerView(
+    style: FullClockStyle,
+    theme: ClockTheme,
+    use24Hour: Boolean,
+    showNextAlarm: Boolean,
+    weather: WeatherState,
+    onCycleStyle: (Int) -> Unit,
+    onCycleTheme: () -> Unit,
+    onDone: () -> Unit
+) {
+    val swatchColor = when (theme) {
+        ClockTheme.OCEAN_BLUE -> Color(0xFF6CA8FA)
+        ClockTheme.MINT_GREEN -> Color(0xFF87E59D)
+        ClockTheme.WARM_AMBER -> Color(0xFFFF9F0A)
+        ClockTheme.NEON_ROSE -> Color(0xFFFF7EB6)
+        ClockTheme.CLASSIC_WHITE -> Color(0xFFFFFFFF)
+        ClockTheme.NIGHT_RED -> Color(0xFFFF453A)
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF222224))
+            .safeDrawingPadding()
+            .padding(horizontal = 18.dp, vertical = 12.dp)
+            .verticalSwipeStepper(onStep = onCycleStyle)
+    ) {
+        // Top-right "完成" pill button (like Image 2 & Image 6)
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .clip(RoundedCornerShape(50))
+                .background(Color(0xFF48484A))
+                .clickable(onClick = onDone)
+                .padding(horizontal = 16.dp, vertical = 6.dp)
+        ) {
+            Text(text = "完成", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+        }
+
+        // Centered Live Clock Card + Style Label
+        Column(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .fillMaxWidth(0.84f)
+                .fillMaxHeight(0.78f),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(Color.Black)
+                    .border(1.5.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(26.dp))
+            ) {
+                FullScreenStandByClock(
+                    style = style,
+                    theme = theme,
+                    isNightRedActive = false,
+                    use24Hour = use24Hour,
+                    showNextAlarm = showNextAlarm,
+                    weather = weather
+                )
+
+                // Bottom-right Color Swatch Circle button (like Image 2 & Image 6)
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(14.dp)
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xCC636366))
+                        .clickable(onClick = onCycleTheme),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .background(swatchColor)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = "${style.label}  ·  ${theme.label}（上下滑切換樣式 · 點圓圈換色）",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = Color(0xCCFFFFFF)
+            )
+        }
+
+        // Right-edge 5-dot vertical page indicator
+        Column(
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            FullClockStyle.entries.forEach { entry ->
+                val active = entry == style
+                Box(
+                    modifier = Modifier
+                        .size(if (active) 7.dp else 5.dp)
+                        .clip(CircleShape)
+                        .background(if (active) Color.White else Color.White.copy(alpha = 0.28f))
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun StandBySlotStack(
+    widget: SlotWidget,
+    theme: ClockTheme,
     weather: WeatherState,
     tiles: List<SmartHomeTile>,
     photos: List<DeskPhoto>,
@@ -430,6 +592,7 @@ private fun StandByRightWidgetStack(
     onCycleWidget: (Int) -> Unit,
     onRefreshWeather: () -> Unit,
     onToggleTile: (SmartHomeTile) -> Unit,
+    showIndicatorDots: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -439,25 +602,39 @@ private fun StandByRightWidgetStack(
             .verticalSwipeStepper(onStep = onCycleWidget)
     ) {
         AnimatedContent(
-            targetState = activeWidget,
+            targetState = widget,
             transitionSpec = { fadeIn() togetherWith fadeOut() },
-            label = "rightWidgetStack"
-        ) { widget ->
-            when (widget) {
-                StandByWidget.WEATHER -> WeatherWidgetCard(
+            label = "slotWidgetAnim"
+        ) { active ->
+            when (active) {
+                SlotWidget.SQUARE_CLOCK -> StandBySquareAnalogSlotClock(
+                    theme = theme,
+                    isNightRed = isNightRed
+                )
+                SlotWidget.ROUND_CLOCK -> StandByRoundAnalogSlotClock(
+                    theme = theme,
+                    isNightRed = isNightRed
+                )
+                SlotWidget.BIG_DATE -> BigDateWidgetCard(
+                    isNightRed = isNightRed
+                )
+                SlotWidget.DATE_LUNAR_CALENDAR -> DateLunarCalendarWidgetCard(
+                    isNightRed = isNightRed
+                )
+                SlotWidget.WEATHER -> WeatherWidgetCard(
                     weather = weather,
                     isNightRed = isNightRed,
                     onRefresh = onRefreshWeather
                 )
-                StandByWidget.CALENDAR -> CalendarWidgetCard(
+                SlotWidget.CALENDAR -> CalendarWidgetCard(
                     isNightRed = isNightRed
                 )
-                StandByWidget.SMART_HOME -> SmartHomeWidgetCard(
+                SlotWidget.SMART_HOME -> SmartHomeWidgetCard(
                     tiles = tiles,
                     isNightRed = isNightRed,
                     onToggleTile = onToggleTile
                 )
-                StandByWidget.PHOTOS -> PhotoFrameView(
+                SlotWidget.PHOTOS -> PhotoFrameView(
                     photos = photos,
                     intervalSeconds = slideshowIntervalSec,
                     showCornerClock = false,
@@ -466,25 +643,26 @@ private fun StandByRightWidgetStack(
             }
         }
 
-        // Subtle iOS StandBy vertical page indicator dots on the right edge
-        Column(
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .padding(end = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            StandByWidget.entries.forEach { entry ->
-                val isActive = entry == activeWidget
-                Box(
-                    modifier = Modifier
-                        .size(if (isActive) 6.dp else 4.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (isActive) Color.White.copy(alpha = 0.75f)
-                            else Color.White.copy(alpha = 0.20f)
-                        )
-                )
+        if (showIndicatorDots) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                SlotWidget.entries.forEach { entry ->
+                    val isActive = entry == widget
+                    Box(
+                        modifier = Modifier
+                            .size(if (isActive) 5.5.dp else 3.5.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (isActive) Color.White.copy(alpha = 0.72f)
+                                else Color.White.copy(alpha = 0.18f)
+                            )
+                    )
+                }
             }
         }
     }
@@ -497,17 +675,30 @@ private fun Modifier.verticalSwipeStepper(onStep: (Int) -> Unit): Modifier {
         detectVerticalDragGestures(
             onDragStart = { accumulatedDrag = 0f },
             onDragEnd = {
-                if (accumulatedDrag < -70f) {
-                    onStep(1)
-                } else if (accumulatedDrag > 70f) {
-                    onStep(-1)
-                }
+                if (accumulatedDrag < -70f) onStep(1)
+                else if (accumulatedDrag > 70f) onStep(-1)
                 accumulatedDrag = 0f
             },
             onDragCancel = { accumulatedDrag = 0f },
-            onVerticalDrag = { _, dragAmount ->
-                accumulatedDrag += dragAmount
-            }
+            onVerticalDrag = { _, dragAmount -> accumulatedDrag += dragAmount }
+        )
+    }
+}
+
+@Composable
+private fun Modifier.horizontalSwipeStepper(enabled: Boolean, onStep: (Int) -> Unit): Modifier {
+    if (!enabled) return this
+    var accumulatedDrag by remember { mutableFloatStateOf(0f) }
+    return this.pointerInput(enabled) {
+        detectHorizontalDragGestures(
+            onDragStart = { accumulatedDrag = 0f },
+            onDragEnd = {
+                if (accumulatedDrag < -110f) onStep(1)
+                else if (accumulatedDrag > 110f) onStep(-1)
+                accumulatedDrag = 0f
+            },
+            onDragCancel = { accumulatedDrag = 0f },
+            onHorizontalDrag = { _, dragAmount -> accumulatedDrag += dragAmount }
         )
     }
 }

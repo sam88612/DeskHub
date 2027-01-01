@@ -8,28 +8,38 @@ enum class DisplayMode {
     SPLIT
 }
 
-enum class ClockStyle {
-    STANDBY_BUBBLE,
-    STANDBY_SQUARE,
-    STANDBY_ROUND,
-    STANDBY_FLOAT,
-    FLIP,
-    MINIMAL
+/**
+ * The 5 iconic Apple StandBy full-screen clock faces (Image 6 #1-#5).
+ */
+enum class FullClockStyle(val label: String) {
+    ANALOG_WIDE("指針"),
+    DIGITAL_TALL("數位"),
+    WORLD_MAP("世界"),
+    SOLAR("太陽"),
+    FLOAT_BUBBLE("浮動")
+}
+
+/**
+ * Symmetric widgets that can be placed in EITHER the Left slot OR the Right slot in Split Mode.
+ */
+enum class SlotWidget(val label: String) {
+    SQUARE_CLOCK("方形指針"),
+    ROUND_CLOCK("圓形指針"),
+    BIG_DATE("大字日期"),
+    DATE_LUNAR_CALENDAR("日期農曆"),
+    WEATHER("即時天氣"),
+    CALENDAR("本月月曆"),
+    SMART_HOME("智慧家電"),
+    PHOTOS("電子相簿")
 }
 
 enum class ClockTheme(val label: String) {
-    CLASSIC_WHITE("经典白"),
-    WARM_AMBER("暖阳橘金"),
-    OCEAN_BLUE("冰川蓝"),
-    NEON_ROSE("霓虹紫粉"),
-    NIGHT_RED("护眼暗红")
-}
-
-enum class StandByWidget(val label: String) {
-    WEATHER("即時天氣"),
-    CALENDAR("月曆農曆"),
-    SMART_HOME("智慧家電"),
-    PHOTOS("電子相簿")
+    OCEAN_BLUE("冰川藍"),
+    MINT_GREEN("薄荷綠"),
+    WARM_AMBER("暖陽橘"),
+    NEON_ROSE("霓虹紫"),
+    CLASSIC_WHITE("經典白"),
+    NIGHT_RED("護眼紅")
 }
 
 enum class SmartHomeIcon(val label: String) {
@@ -83,12 +93,12 @@ enum class SmartPlugPreset {
 
 @Serializable
 data class DeskHubSettings(
-    // Display & Keep Screen On
+    // Display & StandBy Architecture (3 pages: SPLIT dual-slot, PHOTO_FRAME, CLOCK full-screen)
     val displayMode: DisplayMode = DisplayMode.SPLIT,
-    val clockStyle: ClockStyle = ClockStyle.STANDBY_SQUARE,
+    val leftSlotWidget: SlotWidget = SlotWidget.BIG_DATE,
+    val rightSlotWidget: SlotWidget = SlotWidget.WEATHER,
+    val fullClockStyle: FullClockStyle = FullClockStyle.FLOAT_BUBBLE,
     val clockTheme: ClockTheme = ClockTheme.OCEAN_BLUE,
-    val activeRightWidget: StandByWidget = StandByWidget.WEATHER,
-    val swapSplitSides: Boolean = false,
     val alwaysShowBatteryRing: Boolean = false,
     val showNextAlarmBadge: Boolean = true,
     val nightRedModeInDimLight: Boolean = true,
