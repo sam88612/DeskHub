@@ -736,7 +736,8 @@ class DeskHubViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun cycleSplitInfoWidget(step: Int) {
-        val all = SplitInfoWidget.entries
+        val all = settings.value.enabledSplitInfoWidgets()
+        if (all.isEmpty()) return
         val idx = all.indexOf(settings.value.splitInfoWidget).coerceAtLeast(0)
         val next = all[(idx + step + all.size) % all.size]
         updateSettings { it.copy(splitInfoWidget = next) }
@@ -748,7 +749,8 @@ class DeskHubViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun cycleFullClockStyle(step: Int) {
-        val all = FullClockStyle.entries
+        val all = settings.value.enabledFullClockStyles()
+        if (all.isEmpty()) return
         val currentStyle = if (settings.value.displayMode == DisplayMode.PHOTO_FRAME) {
             FullClockStyle.PHOTO_FRAME
         } else {

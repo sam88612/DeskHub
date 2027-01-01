@@ -91,7 +91,6 @@ import kotlin.math.roundToInt
 private enum class SettingsTab(val label: String, val icon: ImageVector) {
     DISPLAY("畫面版面", Icons.Rounded.Schedule),
     MEDIA_HOME("相簿家電", Icons.Rounded.PhotoLibrary),
-    GEMINI("Gemini", Icons.Rounded.AutoAwesome),
     BATTERY_UPDATE("電池與更新", Icons.Rounded.BatteryChargingFull)
 }
 
@@ -182,7 +181,7 @@ fun SettingsScreen(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        // Row 2: Clean 4-Tab Bar (all 4 tabs always visible in 1 neat row!)
+        // Row 2: Clean 3-Tab Bar (even roomier on large-font phones!)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -212,7 +211,7 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(3.dp))
                     Text(
                         text = tab.label,
-                        fontSize = 11.sp,
+                        fontSize = 12.sp,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                         color = if (selected) DeskColors.TextPrimary else DeskColors.TextSecondary,
                         maxLines = 1
@@ -257,12 +256,6 @@ fun SettingsScreen(
                     onLaunchGooglePicker = onLaunchGooglePicker,
                     onClearGooglePhotos = onClearGooglePhotos,
                     onDisconnectGoogle = onDisconnectGoogle
-                )
-                SettingsTab.GEMINI -> GeminiSettingsSection(
-                    settings = settings,
-                    onUpdateSettings = onUpdateSettings,
-                    onToggleWakeWord = onToggleWakeWord,
-                    onLaunchSystemGemini = onLaunchSystemGemini
                 )
                 SettingsTab.BATTERY_UPDATE -> BatteryAndUpdateSection(
                     settings = settings,
@@ -438,7 +431,13 @@ private fun DisplayAndLayoutSection(
         Spacer(modifier = Modifier.height(12.dp))
 
         if (effectiveMode == DisplayMode.SPLIT) {
-            // Strictly non-overlapping: Clock side only picks Clocks (incl. Float Bubble), Info side only picks Info cards!
+            val enabledInfo = settings.enabledSplitInfoWidgets()
+            val activeInfo = if (settings.splitInfoWidget in enabledInfo) {
+                settings.splitInfoWidget
+            } else {
+                enabledInfo.firstOrNull() ?: SplitInfoWidget.WEATHER
+            }
+            // Strictly non-overlapping: Clock side only picks Clocks (incl. Float Bubble), Info side only picks enabled Info cards!
             val clockLabel = if (settings.swapSplitSides) "右側：時鐘樣式" else "左側：時鐘樣式"
             val infoLabel = if (settings.swapSplitSides) "左側：資訊卡片" else "右側：資訊卡片"
             ChipSelectorRow(
@@ -450,15 +449,21 @@ private fun DisplayAndLayoutSection(
             Spacer(modifier = Modifier.height(10.dp))
             ChipSelectorRow(
                 label = infoLabel,
-                options = SplitInfoWidget.entries.map { it to it.label },
-                selected = settings.splitInfoWidget,
+                options = enabledInfo.map { it to it.label },
+                selected = activeInfo,
                 onSelect = { w -> onUpdate { it.copy(splitInfoWidget = w) } }
             )
         } else {
+            val enabledFull = settings.enabledFullClockStyles()
+            val activeFull = if (effectiveFullStyle in enabledFull) {
+                effectiveFullStyle
+            } else {
+                enabledFull.firstOrNull() ?: FullClockStyle.FLOAT_BUBBLE
+            }
             ChipSelectorRow(
-                label = "全螢幕大時鐘（5 款 iPhone 時鐘 + 電子相簿）",
-                options = FullClockStyle.entries.map { it to it.label },
-                selected = effectiveFullStyle,
+                label = if (settings.photoFrameEnabled) "全螢幕大時鐘（5 款時鐘 + 電子相簿）" else "全螢幕大時鐘（5 款 iPhone 時鐘）",
+                options = enabledFull.map { it to it.label },
+                selected = activeFull,
                 onSelect = { st -> onUpdate { it.copy(displayMode = DisplayMode.CLOCK, fullClockStyle = st) } }
             )
         }
@@ -621,165 +626,239 @@ private fun MediaAndSmartHomeSection(
 ) {
     var showAdvancedGoogleOAuth by remember { mutableStateOf(false) }
 
-    // Local & Google Photos (Zero-setup Android Cloud Photo Picker first!)
+    // Electronic Photo Frame (default OFF until enabled by user)
     SettingsCard(title = "電子相簿（支援 Google 相簿與手機相冊）") {
-        Text(
-            text = "已選照片：${localPhotoCount + googleCachedPhotoCount} 張 · 直接點擊下方按鈕即可透過 Android 原生相簿選取器，一鍵挑選「Google 相簿雲端照片」或手機內照片（免設定 API、免重新登入）。",
-            fontSize = 12.sp,
-            color = DeskColors.TextSecondary,
-            lineHeight = 18.sp
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                onClick = onPickLocalPhotos,
-                colors = ButtonDefaults.buttonColors(containerColor = DeskColors.AccentBlue)
-            ) {
-                Text("從 Google 相簿 / 手機挑選照片", color = Color(0xFF06101E), fontWeight = FontWeight.SemiBold)
-            }
-            OutlinedButton(onClick = onPickLocalFolder) {
-                Text("綁定資料夾")
-            }
-        }
-        if (localPhotoCount > 0 || settings.localFolderUri.isNotBlank()) {
-            Spacer(modifier = Modifier.height(6.dp))
-            OutlinedButton(onClick = onClearLocalPhotos) {
-                Text("清空已選照片", color = DeskColors.DangerRed)
+        ToggleRow(
+            title = "啟用電子相簿",
+            subtitle = "預設關閉；開啟後才會顯示於大時鐘與雙欄資訊卡片，並可挑選 Google 相簿或手機照片",
+            checked = settings.photoFrameEnabled
+        ) { enabled ->
+            onUpdateSettings { s ->
+                s.copy(
+                    photoFrameEnabled = enabled,
+                    splitInfoWidget = if (!enabled && s.splitInfoWidget == SplitInfoWidget.PHOTOS) {
+                        SplitInfoWidget.WEATHER
+                    } else {
+                        s.splitInfoWidget
+                    },
+                    fullClockStyle = if (!enabled && s.fullClockStyle == FullClockStyle.PHOTO_FRAME) {
+                        FullClockStyle.FLOAT_BUBBLE
+                    } else {
+                        s.fullClockStyle
+                    }
+                )
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
-        SliderRow(
-            title = "相簿輪播間隔",
-            valueText = "${settings.slideshowIntervalSec} 秒",
-            value = settings.slideshowIntervalSec.toFloat(),
-            range = 5f..120f,
-            onValueChange = { v -> onUpdateSettings { it.copy(slideshowIntervalSec = v.roundToInt()) } }
-        )
-
-        Spacer(modifier = Modifier.height(6.dp))
-        HorizontalDivider(color = DeskColors.DividerSubtle)
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = if (showAdvancedGoogleOAuth) "▲ 收起進階：Google Cloud OAuth API 同步" else "▼ 進階：自訂 Google Cloud OAuth 同步（一般使用者免填）",
-            fontSize = 12.sp,
-            color = DeskColors.TextSecondary,
-            modifier = Modifier
-                .clickable { showAdvancedGoogleOAuth = !showAdvancedGoogleOAuth }
-                .padding(vertical = 4.dp)
-        )
-
-        if (showAdvancedGoogleOAuth) {
+        if (settings.photoFrameEnabled) {
             Spacer(modifier = Modifier.height(8.dp))
-            DeskTextField(
-                label = "Google Photos OAuth Client ID",
-                value = settings.googleOAuthClientId,
-                placeholder = "xxxxx.apps.googleusercontent.com",
-                onValueChange = { v -> onUpdateSettings { it.copy(googleOAuthClientId = v) } }
+            Text(
+                text = "已選照片：${localPhotoCount + googleCachedPhotoCount} 張 · 點擊下方按鈕即可透過 Android 原生相簿選取器挑選「Google 相簿雲端照片」或手機內照片（免設定 API）。",
+                fontSize = 12.sp,
+                color = DeskColors.TextSecondary,
+                lineHeight = 18.sp
             )
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Spacer(modifier = Modifier.height(10.dp))
+            // Full-width stacked buttons so large system font sizes NEVER squish or clip buttons!
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Button(
-                    onClick = onGoogleAuth,
-                    colors = ButtonDefaults.buttonColors(containerColor = DeskColors.AccentTeal)
-                ) {
-                    Text("1. 授權 Google", color = Color(0xFF041C1A), fontWeight = FontWeight.SemiBold)
-                }
-                Button(
-                    onClick = onLaunchGooglePicker,
-                    enabled = settings.googleAccessToken.isNotBlank(),
+                    onClick = onPickLocalPhotos,
+                    modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.buttonColors(containerColor = DeskColors.AccentBlue)
                 ) {
-                    Text("2. 挑選照片", color = Color(0xFF06101E), fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = "從 Google 相簿 / 手機挑選照片",
+                        color = Color(0xFF06101E),
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2
+                    )
                 }
-                if (googleCachedPhotoCount > 0) {
-                    OutlinedButton(onClick = onClearGooglePhotos) { Text("清緩存") }
+                OutlinedButton(
+                    onClick = onPickLocalFolder,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("綁定手機相簿資料夾", maxLines = 1)
                 }
-                if (settings.googleAccessToken.isNotBlank()) {
-                    OutlinedButton(onClick = onDisconnectGoogle) { Text("斷開", color = DeskColors.DangerRed) }
+                if (localPhotoCount > 0 || settings.localFolderUri.isNotBlank()) {
+                    OutlinedButton(
+                        onClick = onClearLocalPhotos,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("清空已選照片", color = DeskColors.DangerRed, maxLines = 1)
+                    }
                 }
             }
-            if (!googlePhotosStatus.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(text = googlePhotosStatus, fontSize = 12.sp, color = DeskColors.AccentBlue)
+
+            Spacer(modifier = Modifier.height(8.dp))
+            SliderRow(
+                title = "相簿輪播間隔",
+                valueText = "${settings.slideshowIntervalSec} 秒",
+                value = settings.slideshowIntervalSec.toFloat(),
+                range = 5f..120f,
+                onValueChange = { v -> onUpdateSettings { it.copy(slideshowIntervalSec = v.roundToInt()) } }
+            )
+
+            Spacer(modifier = Modifier.height(6.dp))
+            HorizontalDivider(color = DeskColors.DividerSubtle)
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = if (showAdvancedGoogleOAuth) "▲ 收起進階：Google Cloud OAuth API 同步" else "▼ 進階：自訂 Google Cloud OAuth 同步（一般使用者免填）",
+                fontSize = 12.sp,
+                color = DeskColors.TextSecondary,
+                modifier = Modifier
+                    .clickable { showAdvancedGoogleOAuth = !showAdvancedGoogleOAuth }
+                    .padding(vertical = 4.dp)
+            )
+
+            if (showAdvancedGoogleOAuth) {
+                Spacer(modifier = Modifier.height(8.dp))
+                DeskTextField(
+                    label = "Google Photos OAuth Client ID",
+                    value = settings.googleOAuthClientId,
+                    placeholder = "xxxxx.apps.googleusercontent.com",
+                    onValueChange = { v -> onUpdateSettings { it.copy(googleOAuthClientId = v) } }
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = onGoogleAuth,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = DeskColors.AccentTeal)
+                    ) {
+                        Text("1. 授權 Google", color = Color(0xFF041C1A), fontWeight = FontWeight.SemiBold)
+                    }
+                    Button(
+                        onClick = onLaunchGooglePicker,
+                        enabled = settings.googleAccessToken.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = DeskColors.AccentBlue)
+                    ) {
+                        Text("2. 挑選照片", color = Color(0xFF06101E), fontWeight = FontWeight.SemiBold)
+                    }
+                    if (googleCachedPhotoCount > 0) {
+                        OutlinedButton(onClick = onClearGooglePhotos, modifier = Modifier.fillMaxWidth()) { Text("清除雲端快取") }
+                    }
+                    if (settings.googleAccessToken.isNotBlank()) {
+                        OutlinedButton(onClick = onDisconnectGoogle, modifier = Modifier.fillMaxWidth()) {
+                            Text("斷開 Google 連結", color = DeskColors.DangerRed)
+                        }
+                    }
+                }
+                if (!googlePhotosStatus.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(text = googlePhotosStatus, fontSize = 12.sp, color = DeskColors.AccentBlue)
+                }
             }
         }
     }
 
-    // Smart Home & Mi Home Guide
+    // Smart Home & Mi Home Guide (default OFF until enabled by user)
     SettingsCard(title = "智慧家電 2×2 快捷開關（支援米家 / Home Assistant）") {
-        Text(
-            text = "如何連接小米「米家」？\n• 米家 App 本身沒有開放第三方免費 API，但你可以：\n  1. 點下方按鈕直接開啟「米家」或「Google Home」快速控制。\n  2. 若家裡有裝 Home Assistant（已內建小米官方 Xiaomi Home 集成），把對應的 Webhook URL 貼進下方按鍵，就能在 DeskHub 裡真正一鍵開關米家所有的燈和插座！",
-            fontSize = 12.sp,
-            color = DeskColors.TextSecondary,
-            lineHeight = 18.sp
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(
-                onClick = onLaunchMiHome,
-                colors = ButtonDefaults.buttonColors(containerColor = DeskColors.AccentTeal)
-            ) {
-                Text("開啟米家 App", color = Color(0xFF041C1A), fontWeight = FontWeight.SemiBold)
-            }
-            OutlinedButton(onClick = onLaunchGoogleHome) {
-                Text("開啟 Google Home")
+        ToggleRow(
+            title = "啟用智慧家電控制",
+            subtitle = "預設關閉；未設定家電前不會出現在主頁，開啟後可自訂 4 組快捷開關",
+            checked = settings.smartHomeEnabled
+        ) { enabled ->
+            onUpdateSettings { s ->
+                s.copy(
+                    smartHomeEnabled = enabled,
+                    splitInfoWidget = if (!enabled && s.splitInfoWidget == SplitInfoWidget.SMART_HOME) {
+                        SplitInfoWidget.WEATHER
+                    } else {
+                        s.splitInfoWidget
+                    }
+                )
             }
         }
-        Spacer(modifier = Modifier.height(12.dp))
 
-        settings.smartHomeTiles.forEachIndexed { idx, tile ->
+        if (settings.smartHomeEnabled) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "如何連接小米「米家」？\n• 米家 App 本身沒有開放第三方免費 API，但你可以：\n  1. 點下方按鈕直接開啟「米家」或「Google Home」快速控制。\n  2. 若家裡有裝 Home Assistant（已內建小米官方 Xiaomi Home 集成），把對應的 Webhook URL 貼進下方按鍵，就能在 DeskHub 裡真正一鍵開關米家所有的燈和插座！",
+                fontSize = 12.sp,
+                color = DeskColors.TextSecondary,
+                lineHeight = 18.sp
+            )
+            Spacer(modifier = Modifier.height(10.dp))
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 10.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xFF0B101A))
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = "按鍵 ${idx + 1}：${tile.room} · ${tile.name}",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = DeskColors.AccentTeal
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(modifier = Modifier.weight(1f)) {
-                        DeskTextField(
-                            label = "房間",
-                            value = tile.room,
-                            placeholder = "客廳",
-                            onValueChange = { v -> onUpdateSmartHomeTile(tile.copy(room = v)) }
-                        )
-                    }
-                    Box(modifier = Modifier.weight(1.2f)) {
-                        DeskTextField(
-                            label = "裝置名稱",
-                            value = tile.name,
-                            placeholder = "客廳電燈",
-                            onValueChange = { v -> onUpdateSmartHomeTile(tile.copy(name = v)) }
-                        )
-                    }
+                Button(
+                    onClick = onLaunchMiHome,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = DeskColors.AccentTeal)
+                ) {
+                    Text("開啟米家 App", color = Color(0xFF041C1A), fontWeight = FontWeight.SemiBold)
                 }
-                ChipSelectorRow(
-                    label = "圖示",
-                    options = SmartHomeIcon.entries.map { it to it.label },
-                    selected = tile.icon,
-                    onSelect = { ic -> onUpdateSmartHomeTile(tile.copy(icon = ic)) }
-                )
-                DeskTextField(
-                    label = "開啟 Webhook URL（Home Assistant / IFTTT，可留空）",
-                    value = tile.onUrl,
-                    placeholder = "http://192.168.1.100:8123/api/services/light/turn_on",
-                    onValueChange = { v -> onUpdateSmartHomeTile(tile.copy(onUrl = v)) }
-                )
-                DeskTextField(
-                    label = "關閉 Webhook URL（可留空）",
-                    value = tile.offUrl,
-                    placeholder = "http://192.168.1.100:8123/api/services/light/turn_off",
-                    onValueChange = { v -> onUpdateSmartHomeTile(tile.copy(offUrl = v)) }
-                )
+                OutlinedButton(
+                    onClick = onLaunchGoogleHome,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("開啟 Google Home")
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+
+            settings.smartHomeTiles.forEachIndexed { idx, tile ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFF0B101A))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "按鍵 ${idx + 1}：${tile.room} · ${tile.name}",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = DeskColors.AccentTeal
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            DeskTextField(
+                                label = "房間",
+                                value = tile.room,
+                                placeholder = "客廳",
+                                onValueChange = { v -> onUpdateSmartHomeTile(tile.copy(room = v)) }
+                            )
+                        }
+                        Box(modifier = Modifier.weight(1.2f)) {
+                            DeskTextField(
+                                label = "裝置名稱",
+                                value = tile.name,
+                                placeholder = "客廳電燈",
+                                onValueChange = { v -> onUpdateSmartHomeTile(tile.copy(name = v)) }
+                            )
+                        }
+                    }
+                    ChipSelectorRow(
+                        label = "圖示",
+                        options = SmartHomeIcon.entries.map { it to it.label },
+                        selected = tile.icon,
+                        onSelect = { ic -> onUpdateSmartHomeTile(tile.copy(icon = ic)) }
+                    )
+                    DeskTextField(
+                        label = "開啟 Webhook URL（Home Assistant / IFTTT，可留空）",
+                        value = tile.onUrl,
+                        placeholder = "http://192.168.1.100:8123/api/services/light/turn_on",
+                        onValueChange = { v -> onUpdateSmartHomeTile(tile.copy(onUrl = v)) }
+                    )
+                    DeskTextField(
+                        label = "關閉 Webhook URL（可留空）",
+                        value = tile.offUrl,
+                        placeholder = "http://192.168.1.100:8123/api/services/light/turn_off",
+                        onValueChange = { v -> onUpdateSmartHomeTile(tile.copy(offUrl = v)) }
+                    )
+                }
             }
         }
     }
@@ -944,19 +1023,26 @@ private fun BatteryAndUpdateSection(
             color = DeskColors.TextSecondary
         )
         Spacer(modifier = Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             Button(
                 onClick = onCopyApkLink,
+                modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(containerColor = DeskColors.AccentTeal)
             ) {
                 Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = Color(0xFF041C1A), modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("分享此 App（複製連結）", color = Color(0xFF041C1A), fontWeight = FontWeight.SemiBold)
             }
-            OutlinedButton(onClick = onShareApp) {
+            OutlinedButton(
+                onClick = onShareApp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Icon(Icons.Rounded.Share, contentDescription = null, tint = DeskColors.AccentBlue, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(5.dp))
-                Text("直接傳送")
+                Text("直接傳送給朋友")
             }
         }
     }

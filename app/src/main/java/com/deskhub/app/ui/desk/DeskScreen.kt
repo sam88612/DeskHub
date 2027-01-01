@@ -168,15 +168,27 @@ fun DeskScreen(
                     )
                 }
         ) {
+            val enabledFullStyles = settings.enabledFullClockStyles()
+            val enabledInfoWidgets = settings.enabledSplitInfoWidgets()
             val effectiveDisplayMode = if (settings.displayMode == DisplayMode.PHOTO_FRAME) {
                 DisplayMode.CLOCK
             } else {
                 settings.displayMode
             }
-            val effectiveFullStyle = if (settings.displayMode == DisplayMode.PHOTO_FRAME) {
+            val rawFullStyle = if (settings.displayMode == DisplayMode.PHOTO_FRAME) {
                 FullClockStyle.PHOTO_FRAME
             } else {
                 settings.fullClockStyle
+            }
+            val effectiveFullStyle = if (rawFullStyle in enabledFullStyles) {
+                rawFullStyle
+            } else {
+                enabledFullStyles.firstOrNull() ?: FullClockStyle.FLOAT_BUBBLE
+            }
+            val effectiveInfoWidget = if (settings.splitInfoWidget in enabledInfoWidgets) {
+                settings.splitInfoWidget
+            } else {
+                enabledInfoWidgets.firstOrNull() ?: SplitInfoWidget.WEATHER
             }
 
             when (effectiveDisplayMode) {
@@ -184,6 +196,7 @@ fun DeskScreen(
                     if (clockEditMode) {
                         StandByClockCustomizerView(
                             style = effectiveFullStyle,
+                            enabledStyles = enabledFullStyles,
                             theme = settings.clockTheme,
                             use24Hour = settings.use24HourFormat,
                             showNextAlarm = settings.showNextAlarmBadge,
@@ -227,7 +240,7 @@ fun DeskScreen(
                                     verticalArrangement = Arrangement.spacedBy(5.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
-                                    FullClockStyle.entries.forEach { entry ->
+                                    enabledFullStyles.forEach { entry ->
                                         val isActive = entry == effectiveFullStyle
                                         Box(
                                             modifier = Modifier
@@ -248,7 +261,8 @@ fun DeskScreen(
                 DisplayMode.SPLIT -> {
                     if (clockEditMode) {
                         StandBySplitCustomizerView(
-                            settings = settings,
+                            settings = settings.copy(splitInfoWidget = effectiveInfoWidget),
+                            enabledInfoWidgets = enabledInfoWidgets,
                             weather = weather,
                             photos = photos,
                             onCycleClock = onCycleSplitClock,
@@ -273,7 +287,8 @@ fun DeskScreen(
                         }
                         val infoPane: @Composable (Modifier) -> Unit = { mod ->
                             SplitInfoPane(
-                                widget = settings.splitInfoWidget,
+                                widget = effectiveInfoWidget,
+                                enabledWidgets = enabledInfoWidgets,
                                 weather = weather,
                                 tiles = settings.smartHomeTiles,
                                 photos = photos,
@@ -488,6 +503,7 @@ fun DeskScreen(
 @Composable
 private fun StandByClockCustomizerView(
     style: FullClockStyle,
+    enabledStyles: List<FullClockStyle>,
     theme: ClockTheme,
     use24Hour: Boolean,
     showNextAlarm: Boolean,
@@ -586,7 +602,7 @@ private fun StandByClockCustomizerView(
             )
         }
 
-        // Right-edge 5-dot vertical page indicator
+        // Right-edge vertical page indicator
         Column(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
@@ -594,7 +610,7 @@ private fun StandByClockCustomizerView(
             verticalArrangement = Arrangement.spacedBy(7.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            FullClockStyle.entries.forEach { entry ->
+            enabledStyles.forEach { entry ->
                 val active = entry == style
                 Box(
                     modifier = Modifier
@@ -615,6 +631,7 @@ private fun StandByClockCustomizerView(
 @Composable
 private fun StandBySplitCustomizerView(
     settings: DeskHubSettings,
+    enabledInfoWidgets: List<SplitInfoWidget>,
     weather: WeatherState,
     photos: List<DeskPhoto>,
     onCycleClock: (Int) -> Unit,
@@ -710,6 +727,7 @@ private fun StandBySplitCustomizerView(
                 val infoPane: @Composable (Modifier) -> Unit = { m ->
                     SplitInfoPane(
                         widget = settings.splitInfoWidget,
+                        enabledWidgets = enabledInfoWidgets,
                         weather = weather,
                         tiles = settings.smartHomeTiles,
                         photos = photos,
@@ -839,6 +857,7 @@ fun SplitInfoPane(
     onRefreshWeather: () -> Unit,
     onToggleTile: (SmartHomeTile) -> Unit,
     showIndicatorDots: Boolean = true,
+    enabledWidgets: List<SplitInfoWidget> = SplitInfoWidget.entries,
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -889,7 +908,7 @@ fun SplitInfoPane(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                SplitInfoWidget.entries.forEach { entry ->
+                enabledWidgets.forEach { entry ->
                     val isActive = entry == widget
                     Box(
                         modifier = Modifier

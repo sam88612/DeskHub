@@ -122,12 +122,14 @@ data class DeskHubSettings(
     val weatherLatitude: Double = 25.0330,
     val weatherLongitude: Double = 121.5654,
 
-    // Smart Home 2x2 Quick Control Tiles
+    // Smart Home 2x2 Quick Control Tiles (disabled by default until enabled in Settings)
+    val smartHomeEnabled: Boolean = false,
     val smartHomeTiles: List<SmartHomeTile> = defaultSmartHomeTiles(),
     val keepScreenOnInLandscape: Boolean = true,
     val keepScreenOnAlways: Boolean = false,
     val forceLandscape: Boolean = false,
     val oledBurnInProtection: Boolean = true,
+    val photoFrameEnabled: Boolean = false,
     val slideshowIntervalSec: Int = 15,
     val photoOverlayClock: Boolean = true,
 
@@ -178,4 +180,19 @@ data class DeskHubSettings(
     // In-App GitHub Release Self-Update
     val updateRepo: String = "sam88612/DeskHub",
     val autoCheckUpdateOnLaunch: Boolean = true
-)
+) {
+    fun enabledSplitInfoWidgets(): List<SplitInfoWidget> = SplitInfoWidget.entries.filter { w ->
+        when (w) {
+            SplitInfoWidget.SMART_HOME -> smartHomeEnabled
+            SplitInfoWidget.PHOTOS -> photoFrameEnabled
+            else -> true
+        }
+    }
+
+    fun enabledFullClockStyles(): List<FullClockStyle> = FullClockStyle.entries.filter { st ->
+        when (st) {
+            FullClockStyle.PHOTO_FRAME -> photoFrameEnabled
+            else -> true
+        }
+    }
+}
