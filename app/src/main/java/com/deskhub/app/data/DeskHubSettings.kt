@@ -88,14 +88,16 @@ data class DeskHubSettings(
     val clockStyle: ClockStyle = ClockStyle.STANDBY_SQUARE,
     val clockTheme: ClockTheme = ClockTheme.OCEAN_BLUE,
     val activeRightWidget: StandByWidget = StandByWidget.WEATHER,
-    val useCircularBatteryRing: Boolean = true,
+    val swapSplitSides: Boolean = false,
+    val alwaysShowBatteryRing: Boolean = false,
     val showNextAlarmBadge: Boolean = true,
     val nightRedModeInDimLight: Boolean = true,
     val use24HourFormat: Boolean = true,
     val showSeconds: Boolean = false,
 
-    // Weather (Open-Meteo, free & no API key required)
-    val weatherCity: String = "台北",
+    // Weather (Open-Meteo + Auto Location, free & no API key required)
+    val weatherAutoLocation: Boolean = true,
+    val weatherCity: String = "定位中...",
     val weatherLatitude: Double = 25.0330,
     val weatherLongitude: Double = 121.5654,
 

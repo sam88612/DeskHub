@@ -640,13 +640,36 @@ class DeskHubViewModel(application: Application) : AndroidViewModel(application)
     // --- Weather & StandBy Widgets & Smart Home ---
 
     fun refreshWeather() {
-        val s = settings.value
-        _weatherState.value = _weatherState.value.copy(city = s.weatherCity, isLoading = true, error = null)
         viewModelScope.launch {
+            var s = settings.value
+            _weatherState.value = _weatherState.value.copy(
+                city = s.weatherCity,
+                isLoading = true,
+                error = null
+            )
+
+            if (s.weatherAutoLocation) {
+                val locRes = app.deviceLocationResolver.resolveLocation()
+                locRes.onSuccess { loc ->
+                    settingsRepo.update { cur ->
+                        cur.copy(
+                            weatherCity = loc.cityLabel,
+                            weatherLatitude = loc.latitude,
+                            weatherLongitude = loc.longitude
+                        )
+                    }
+                    s = s.copy(
+                        weatherCity = loc.cityLabel,
+                        weatherLatitude = loc.latitude,
+                        weatherLongitude = loc.longitude
+                    )
+                }
+            }
+
             val res = app.weatherClient.fetchWeather(s.weatherCity, s.weatherLatitude, s.weatherLongitude)
             res.onSuccess { w ->
                 _weatherState.value = w
-            }.onFailure { ex ->
+            }.onFailure {
                 _weatherState.value = _weatherState.value.copy(
                     city = s.weatherCity,
                     isLoading = false,
@@ -665,6 +688,7 @@ class DeskHubViewModel(application: Application) : AndroidViewModel(application)
             res.onSuccess { city ->
                 settingsRepo.update { s ->
                     s.copy(
+                        weatherAutoLocation = false,
                         weatherCity = city.name,
                         weatherLatitude = city.latitude,
                         weatherLongitude = city.longitude
@@ -676,6 +700,16 @@ class DeskHubViewModel(application: Application) : AndroidViewModel(application)
             }.onFailure { ex ->
                 showBanner(ex.message ?: "找不到該城市")
             }
+        }
+    }
+
+    fun launchSmartHomeApp(packageName: String, appLabel: String) {
+        val launchIntent = app.packageManager.getLaunchIntentForPackage(packageName)
+        if (launchIntent != null) {
+            launchIntent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            app.startActivity(launchIntent)
+        } else {
+            showBanner("此手機尚未安裝 $appLabel App")
         }
     }
 

@@ -181,8 +181,42 @@ fun DeskScreen(
                     )
                 }
                 DisplayMode.SPLIT -> {
-                    // Apple StandBy Split Layout: Left = Clock (swipe up/down to switch clock style),
-                    // Right = Swipeable Widget Stack (Weather / Calendar+Lunar / Smart Home 2x2 / Photos)
+                    val clockPane: @Composable (Modifier) -> Unit = { paneMod ->
+                        Box(
+                            modifier = paneMod
+                                .clip(RoundedCornerShape(28.dp))
+                                .background(Color.Black)
+                                .verticalSwipeStepper(onStep = onCycleClockStyle)
+                        ) {
+                            DeskClockDisplay(
+                                style = settings.clockStyle,
+                                theme = settings.clockTheme,
+                                isNightRedActive = isNightRedActive,
+                                use24Hour = settings.use24HourFormat,
+                                showSeconds = settings.showSeconds,
+                                showNextAlarm = settings.showNextAlarmBadge,
+                                battery = battery,
+                                light = light,
+                                compact = true
+                            )
+                        }
+                    }
+                    val widgetPane: @Composable (Modifier) -> Unit = { paneMod ->
+                        StandByRightWidgetStack(
+                            activeWidget = settings.activeRightWidget,
+                            weather = weather,
+                            tiles = settings.smartHomeTiles,
+                            photos = photos,
+                            slideshowIntervalSec = settings.slideshowIntervalSec,
+                            use24Hour = settings.use24HourFormat,
+                            isNightRed = isNightRedActive,
+                            onCycleWidget = onCycleRightWidget,
+                            onRefreshWeather = onRefreshWeather,
+                            onToggleTile = onToggleSmartHomeTile,
+                            modifier = paneMod
+                        )
+                    }
+
                     if (isLandscape) {
                         Row(
                             modifier = Modifier
@@ -191,47 +225,15 @@ fun DeskScreen(
                                 .padding(horizontal = 16.dp, vertical = 12.dp),
                             horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            // Left: Clock (swipe vertically to switch Square / Round / Bubble / Float / Flip)
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                                    .clip(RoundedCornerShape(28.dp))
-                                    .background(Color.Black)
-                                    .verticalSwipeStepper(onStep = onCycleClockStyle)
-                            ) {
-                                DeskClockDisplay(
-                                    style = settings.clockStyle,
-                                    theme = settings.clockTheme,
-                                    isNightRedActive = isNightRedActive,
-                                    use24Hour = settings.use24HourFormat,
-                                    showSeconds = settings.showSeconds,
-                                    showNextAlarm = settings.showNextAlarmBadge,
-                                    battery = battery,
-                                    light = light,
-                                    compact = true
-                                )
+                            if (settings.swapSplitSides) {
+                                widgetPane(Modifier.weight(1f).fillMaxHeight())
+                                clockPane(Modifier.weight(1f).fillMaxHeight())
+                            } else {
+                                clockPane(Modifier.weight(1f).fillMaxHeight())
+                                widgetPane(Modifier.weight(1f).fillMaxHeight())
                             }
-
-                            // Right: Swipeable StandBy Widget Stack
-                            StandByRightWidgetStack(
-                                activeWidget = settings.activeRightWidget,
-                                weather = weather,
-                                tiles = settings.smartHomeTiles,
-                                photos = photos,
-                                slideshowIntervalSec = settings.slideshowIntervalSec,
-                                use24Hour = settings.use24HourFormat,
-                                isNightRed = isNightRedActive,
-                                onCycleWidget = onCycleRightWidget,
-                                onRefreshWeather = onRefreshWeather,
-                                onToggleTile = onToggleSmartHomeTile,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                            )
                         }
                     } else {
-                        // Portrait: Top = Clock, Bottom = Swipeable StandBy Widget Stack
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -239,49 +241,20 @@ fun DeskScreen(
                                 .padding(start = 16.dp, end = 16.dp, top = 50.dp, bottom = 84.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .weight(0.95f)
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(28.dp))
-                                    .background(Color.Black)
-                                    .verticalSwipeStepper(onStep = onCycleClockStyle)
-                            ) {
-                                DeskClockDisplay(
-                                    style = settings.clockStyle,
-                                    theme = settings.clockTheme,
-                                    isNightRedActive = isNightRedActive,
-                                    use24Hour = settings.use24HourFormat,
-                                    showSeconds = settings.showSeconds,
-                                    showNextAlarm = settings.showNextAlarmBadge,
-                                    battery = battery,
-                                    light = light,
-                                    compact = true
-                                )
+                            if (settings.swapSplitSides) {
+                                widgetPane(Modifier.weight(1.02f).fillMaxWidth())
+                                clockPane(Modifier.weight(0.98f).fillMaxWidth())
+                            } else {
+                                clockPane(Modifier.weight(0.98f).fillMaxWidth())
+                                widgetPane(Modifier.weight(1.02f).fillMaxWidth())
                             }
-
-                            StandByRightWidgetStack(
-                                activeWidget = settings.activeRightWidget,
-                                weather = weather,
-                                tiles = settings.smartHomeTiles,
-                                photos = photos,
-                                slideshowIntervalSec = settings.slideshowIntervalSec,
-                                use24Hour = settings.use24HourFormat,
-                                isNightRed = isNightRedActive,
-                                onCycleWidget = onCycleRightWidget,
-                                onRefreshWeather = onRefreshWeather,
-                                onToggleTile = onToggleSmartHomeTile,
-                                modifier = Modifier
-                                    .weight(1.05f)
-                                    .fillMaxWidth()
-                            )
                         }
                     }
                 }
             }
         }
 
-        // Top-Right Telemetry Bar: Apple StandBy Circular Green Ring (Image 1) or iOS Capsule
+        // Top-Right Telemetry Bar: Battery ring is hidden by default until tapped (or if alwaysShowBatteryRing is enabled)
         Row(
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -311,19 +284,17 @@ fun DeskScreen(
                     fg = DeskColors.AccentTeal
                 )
             }
-            if (battery.levelPercent >= 0) {
-                if (settings.useCircularBatteryRing) {
-                    StandByBatteryRing(
-                        battery = battery,
-                        isNightRed = isNightRedActive
-                    )
-                } else {
-                    IosBatteryCapsule(
-                        battery = battery,
-                        chargeStopPercent = settings.chargeStopPercent,
-                        isNightRed = isNightRedActive
-                    )
-                }
+            val showBatteryRing = battery.levelPercent >= 0 &&
+                (settings.alwaysShowBatteryRing || showControls)
+            AnimatedVisibility(
+                visible = showBatteryRing,
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
+                StandByBatteryRing(
+                    battery = battery,
+                    isNightRed = isNightRedActive
+                )
             }
         }
 
@@ -346,7 +317,7 @@ fun DeskScreen(
             }
         }
 
-        // Auto-hiding Floating Bottom Control Dock
+        // Auto-hiding Floating Bottom Control Dock (4 clean buttons: Clock, Photos, Split, Settings — never scrolls)
         AnimatedVisibility(
             visible = showControls && !showBlackoutOverlay && !geminiUi.visible,
             enter = fadeIn(),
@@ -359,16 +330,15 @@ fun DeskScreen(
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
-                    .background(Color(0xE614161D))
+                    .background(Color(0xE814161D))
                     .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(50))
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 DockModeButton(
                     icon = Icons.Rounded.Schedule,
-                    label = "时钟",
+                    label = "時鐘",
                     showLabel = isLandscape,
                     selected = settings.displayMode == DisplayMode.CLOCK,
                     onClick = { onSwitchMode(DisplayMode.CLOCK) }
@@ -388,49 +358,9 @@ fun DeskScreen(
                     onClick = { onSwitchMode(DisplayMode.SPLIT) }
                 )
 
-                Spacer(modifier = Modifier.width(2.dp))
-
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(DeskColors.AccentBlue, DeskColors.AccentViolet)
-                            )
-                        )
-                        .clickable {
-                            if (settings.preferSystemGeminiOnButton) onLaunchSystemGemini()
-                            else onOpenGemini()
-                        }
-                        .padding(horizontal = 14.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
-                        contentDescription = "Gemini",
-                        tint = Color(0xFF06101E),
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(5.dp))
-                    Text(
-                        text = "Gemini",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF06101E),
-                        maxLines = 1
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(2.dp))
-
-                DockIconButton(
-                    icon = Icons.Rounded.Bedtime,
-                    contentDescription = "立即熄屏",
-                    onClick = onManualSleep
-                )
                 DockIconButton(
                     icon = Icons.Rounded.Settings,
-                    contentDescription = "设置",
+                    contentDescription = "設定",
                     onClick = onOpenSettings
                 )
             }

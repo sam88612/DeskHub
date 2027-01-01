@@ -85,6 +85,17 @@ class MainActivity : ComponentActivity() {
         viewModel.toggleBackgroundGuardService(true)
     }
 
+    private val locationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            viewModel.showBanner("已取得定位權限，正在更新當地天氣...")
+        } else {
+            viewModel.showBanner("未授予定位權限，將使用網路位置抓取天氣")
+        }
+        viewModel.refreshWeather()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableImmersiveFullscreen()
@@ -128,6 +139,12 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(Unit) {
                     if (settings.autoCheckUpdateOnLaunch) {
                         viewModel.checkForUpdates(silent = true)
+                    }
+                    if (settings.weatherAutoLocation &&
+                        ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.ACCESS_COARSE_LOCATION)
+                        != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
                     }
                 }
 
@@ -185,14 +202,27 @@ class MainActivity : ComponentActivity() {
                         settings = settings,
                         battery = battery,
                         light = light,
+                        weather = weather,
                         localPhotoCount = photos.count { it.origin == PhotoOrigin.LOCAL },
                         googleCachedPhotoCount = photos.count { it.origin == PhotoOrigin.GOOGLE_PHOTOS },
                         googlePhotosStatus = googleStatus,
                         webhookLogs = webhookLogs,
                         updateUi = updateUi,
                         onUpdateSettings = { viewModel.updateSettings(it) },
+                        onRequestLocationWeather = {
+                            if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION)
+                                == PackageManager.PERMISSION_GRANTED
+                            ) {
+                                viewModel.refreshWeather()
+                                viewModel.showBanner("正在重新定位並更新天氣...")
+                            } else {
+                                locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                            }
+                        },
                         onSearchWeatherCity = { viewModel.searchAndSetWeatherCity(it) },
                         onUpdateSmartHomeTile = { viewModel.updateSmartHomeTile(it) },
+                        onLaunchMiHome = { viewModel.launchSmartHomeApp("com.xiaomi.smarthome", "米家") },
+                        onLaunchGoogleHome = { viewModel.launchSmartHomeApp("com.google.android.apps.chromecast.app", "Google Home") },
                         onPickLocalPhotos = {
                             pickMultiplePhotosLauncher.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)

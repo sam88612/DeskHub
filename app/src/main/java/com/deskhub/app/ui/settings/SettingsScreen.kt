@@ -1,6 +1,5 @@
 package com.deskhub.app.ui.settings
 
-import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -10,6 +9,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -25,12 +27,12 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -56,7 +58,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -78,16 +79,19 @@ import com.deskhub.app.data.SmartPlugPreset
 import com.deskhub.app.data.StandByWidget
 import com.deskhub.app.photos.GooglePhotosPickerClient
 import com.deskhub.app.sensor.LightReading
+import com.deskhub.app.ui.desk.CalendarWidgetCard
+import com.deskhub.app.ui.desk.DeskClockDisplay
+import com.deskhub.app.ui.desk.SmartHomeWidgetCard
+import com.deskhub.app.ui.desk.WeatherWidgetCard
 import com.deskhub.app.ui.theme.DeskColors
+import com.deskhub.app.weather.WeatherState
 import kotlin.math.roundToInt
 
 private enum class SettingsTab(val label: String, val icon: ImageVector) {
-    DISPLAY("显示与常亮", Icons.Rounded.Schedule),
-    LIGHT("关灯息屏", Icons.Rounded.LightMode),
-    PHOTOS("电子相簿", Icons.Rounded.PhotoLibrary),
-    GEMINI("Gemini 助手", Icons.Rounded.AutoAwesome),
-    BATTERY("电池与防过充", Icons.Rounded.BatteryChargingFull),
-    UPDATE("应用更新", Icons.Rounded.SystemUpdate)
+    DISPLAY("畫面版面", Icons.Rounded.Schedule),
+    MEDIA_HOME("相簿家電", Icons.Rounded.PhotoLibrary),
+    GEMINI("Gemini", Icons.Rounded.AutoAwesome),
+    BATTERY_UPDATE("電池與更新", Icons.Rounded.BatteryChargingFull)
 }
 
 @Composable
@@ -95,14 +99,18 @@ fun SettingsScreen(
     settings: DeskHubSettings,
     battery: BatteryState,
     light: LightReading,
+    weather: WeatherState,
     localPhotoCount: Int,
     googleCachedPhotoCount: Int,
     googlePhotosStatus: String?,
     webhookLogs: List<WebhookLogEntry>,
     updateUi: UpdateUiState,
     onUpdateSettings: ((DeskHubSettings) -> DeskHubSettings) -> Unit,
+    onRequestLocationWeather: () -> Unit,
     onSearchWeatherCity: (String) -> Unit,
     onUpdateSmartHomeTile: (SmartHomeTile) -> Unit,
+    onLaunchMiHome: () -> Unit,
+    onLaunchGoogleHome: () -> Unit,
     onPickLocalPhotos: () -> Unit,
     onPickLocalFolder: () -> Unit,
     onClearLocalPhotos: () -> Unit,
@@ -124,7 +132,6 @@ fun SettingsScreen(
     onBack: () -> Unit
 ) {
     var activeTab by remember { mutableStateOf(SettingsTab.DISPLAY) }
-    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     Column(
         modifier = Modifier
@@ -133,7 +140,7 @@ fun SettingsScreen(
             .safeDrawingPadding()
             .padding(horizontal = 16.dp, vertical = 10.dp)
     ) {
-        // Row 1: Dedicated Top Title Bar (never overlaps status bar or tabs)
+        // Row 1: Clean Title Bar
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -148,7 +155,7 @@ fun SettingsScreen(
                     )
                 }
                 Text(
-                    text = "DeskHub 设置",
+                    text = "DeskHub 設定",
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
                     color = DeskColors.TextPrimary
@@ -172,46 +179,48 @@ fun SettingsScreen(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        // Row 2: Full-visibility Tab Selector (2x3 grid in portrait so ALL 6 tabs are visible; single row in landscape)
-        if (isLandscape) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                SettingsTab.entries.forEach { tab ->
-                    SettingsTabChip(
-                        tab = tab,
-                        selected = tab == activeTab,
-                        onClick = { activeTab = tab }
+        // Row 2: Clean 4-Tab Bar (all 4 tabs always visible in 1 neat row!)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            SettingsTab.entries.forEach { tab ->
+                val selected = tab == activeTab
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (selected) Color(0xFF1D3557) else DeskColors.SurfaceCard)
+                        .border(
+                            1.dp,
+                            if (selected) DeskColors.AccentBlue else DeskColors.DividerSubtle,
+                            RoundedCornerShape(14.dp)
+                        )
+                        .clickable { activeTab = tab }
+                        .padding(vertical = 8.dp, horizontal = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(
+                        imageVector = tab.icon,
+                        contentDescription = null,
+                        tint = if (selected) DeskColors.AccentBlue else DeskColors.TextSecondary,
+                        modifier = Modifier.size(18.dp)
                     )
-                }
-            }
-        } else {
-            val rows = SettingsTab.entries.chunked(3)
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                rows.forEach { rowTabs ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        rowTabs.forEach { tab ->
-                            SettingsTabChip(
-                                tab = tab,
-                                selected = tab == activeTab,
-                                onClick = { activeTab = tab },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = tab.label,
+                        fontSize = 11.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (selected) DeskColors.TextPrimary else DeskColors.TextSecondary,
+                        maxLines = 1
+                    )
                 }
             }
         }
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Tab Body
+        // Tab Content
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -220,19 +229,24 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             when (activeTab) {
-                SettingsTab.DISPLAY -> DisplaySettingsSection(
+                SettingsTab.DISPLAY -> DisplayAndLayoutSection(
                     settings = settings,
+                    battery = battery,
+                    light = light,
+                    weather = weather,
                     onUpdate = onUpdateSettings,
-                    onSearchWeatherCity = onSearchWeatherCity,
-                    onUpdateSmartHomeTile = onUpdateSmartHomeTile
+                    onRequestLocationWeather = onRequestLocationWeather,
+                    onSearchWeatherCity = onSearchWeatherCity
                 )
-                SettingsTab.LIGHT -> LightSensorSettingsSection(settings, light, onUpdateSettings)
-                SettingsTab.PHOTOS -> PhotoSettingsSection(
+                SettingsTab.MEDIA_HOME -> MediaAndSmartHomeSection(
                     settings = settings,
                     localPhotoCount = localPhotoCount,
                     googleCachedPhotoCount = googleCachedPhotoCount,
                     googlePhotosStatus = googlePhotosStatus,
                     onUpdateSettings = onUpdateSettings,
+                    onUpdateSmartHomeTile = onUpdateSmartHomeTile,
+                    onLaunchMiHome = onLaunchMiHome,
+                    onLaunchGoogleHome = onLaunchGoogleHome,
                     onPickLocalPhotos = onPickLocalPhotos,
                     onPickLocalFolder = onPickLocalFolder,
                     onClearLocalPhotos = onClearLocalPhotos,
@@ -247,21 +261,17 @@ fun SettingsScreen(
                     onToggleWakeWord = onToggleWakeWord,
                     onLaunchSystemGemini = onLaunchSystemGemini
                 )
-                SettingsTab.BATTERY -> BatterySettingsSection(
+                SettingsTab.BATTERY_UPDATE -> BatteryAndUpdateSection(
                     settings = settings,
                     battery = battery,
                     webhookLogs = webhookLogs,
+                    updateUi = updateUi,
                     onUpdateSettings = onUpdateSettings,
                     onApplyPlugPreset = onApplyPlugPreset,
                     onTestPlugOff = onTestPlugOff,
                     onTestPlugOn = onTestPlugOn,
                     onToggleBgService = onToggleBgService,
-                    onOpenSystemBatterySettings = onOpenSystemBatterySettings
-                )
-                SettingsTab.UPDATE -> UpdateSettingsSection(
-                    settings = settings,
-                    updateUi = updateUi,
-                    onUpdateSettings = onUpdateSettings,
+                    onOpenSystemBatterySettings = onOpenSystemBatterySettings,
                     onCheckUpdates = onCheckUpdates,
                     onDownloadAndInstall = onDownloadAndInstallUpdate,
                     onRetryInstall = onRetryInstallUpdate,
@@ -273,162 +283,455 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun SettingsTabChip(
-    tab: SettingsTab,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (selected) Color(0xFF1D3557) else DeskColors.SurfaceCard)
-            .border(
-                1.dp,
-                if (selected) DeskColors.AccentBlue else DeskColors.DividerSubtle,
-                RoundedCornerShape(14.dp)
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center
-    ) {
-        Icon(
-            imageVector = tab.icon,
-            contentDescription = null,
-            tint = if (selected) DeskColors.AccentBlue else DeskColors.TextSecondary,
-            modifier = Modifier.size(15.dp)
-        )
-        Spacer(modifier = Modifier.width(5.dp))
-        Text(
-            text = tab.label,
-            fontSize = 12.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (selected) DeskColors.TextPrimary else DeskColors.TextSecondary,
-            maxLines = 1
-        )
-    }
-}
-
-@Composable
-private fun DisplaySettingsSection(
+private fun DisplayAndLayoutSection(
     settings: DeskHubSettings,
+    battery: BatteryState,
+    light: LightReading,
+    weather: WeatherState,
     onUpdate: ((DeskHubSettings) -> DeskHubSettings) -> Unit,
-    onSearchWeatherCity: (String) -> Unit,
-    onUpdateSmartHomeTile: (SmartHomeTile) -> Unit
+    onRequestLocationWeather: () -> Unit,
+    onSearchWeatherCity: (String) -> Unit
 ) {
     var cityInput by remember(settings.weatherCity) { mutableStateOf(settings.weatherCity) }
 
-    SettingsCard(title = "iPhone StandBy 桌面模式与时钟样式") {
-        Text(
-            text = "提示：在雙欄模式中，左右兩側都可以直接「上下滑動」快速切換時鐘風格與右側小工具（天氣 / 月曆農曆 / 智慧家電 / 相簿）。",
-            fontSize = 12.sp,
-            color = DeskColors.TextSecondary,
-            lineHeight = 17.sp
-        )
-        Spacer(modifier = Modifier.height(10.dp))
+    // 1. Live Mini StandBy Thumbnail Preview + Left/Right Swap!
+    SettingsCard(title = "桌面即時預覽（橫屏效果）") {
+        // Live mini phone preview frame
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(2.05f)
+                .clip(RoundedCornerShape(22.dp))
+                .background(Color.Black)
+                .border(2.dp, Color(0xFF2B384F), RoundedCornerShape(22.dp))
+                .padding(8.dp)
+        ) {
+            when (settings.displayMode) {
+                DisplayMode.CLOCK -> {
+                    DeskClockDisplay(
+                        style = settings.clockStyle,
+                        theme = settings.clockTheme,
+                        isNightRedActive = false,
+                        use24Hour = settings.use24HourFormat,
+                        showSeconds = settings.showSeconds,
+                        showNextAlarm = settings.showNextAlarmBadge,
+                        battery = battery,
+                        light = light,
+                        compact = true
+                    )
+                }
+                DisplayMode.PHOTO_FRAME -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color(0xFF132035)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("全螢幕電子相簿預覽", fontSize = 13.sp, color = DeskColors.AccentBlue)
+                    }
+                }
+                DisplayMode.SPLIT -> {
+                    val clockMini: @Composable (Modifier) -> Unit = { m ->
+                        Box(
+                            modifier = m
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color(0xFF07090D))
+                                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
+                        ) {
+                            DeskClockDisplay(
+                                style = settings.clockStyle,
+                                theme = settings.clockTheme,
+                                isNightRedActive = false,
+                                use24Hour = settings.use24HourFormat,
+                                showSeconds = settings.showSeconds,
+                                showNextAlarm = false,
+                                battery = battery,
+                                light = light,
+                                compact = true
+                            )
+                        }
+                    }
+                    val widgetMini: @Composable (Modifier) -> Unit = { m ->
+                        Box(
+                            modifier = m
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color(0xFF07090D))
+                                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
+                        ) {
+                            when (settings.activeRightWidget) {
+                                StandByWidget.WEATHER -> WeatherWidgetCard(
+                                    weather = weather,
+                                    isNightRed = false,
+                                    onRefresh = {}
+                                )
+                                StandByWidget.CALENDAR -> CalendarWidgetCard(isNightRed = false)
+                                StandByWidget.SMART_HOME -> SmartHomeWidgetCard(
+                                    tiles = settings.smartHomeTiles,
+                                    isNightRed = false,
+                                    onToggleTile = {}
+                                )
+                                StandByWidget.PHOTOS -> Box(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("電子相簿", fontSize = 13.sp, color = DeskColors.AccentTeal)
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (settings.swapSplitSides) {
+                            widgetMini(Modifier.weight(1f).fillMaxHeight())
+                            clockMini(Modifier.weight(1f).fillMaxHeight())
+                        } else {
+                            clockMini(Modifier.weight(1f).fillMaxHeight())
+                            widgetMini(Modifier.weight(1f).fillMaxHeight())
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Display mode selector + Swap Left/Right button
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text("顯示模式", fontSize = 13.sp, color = DeskColors.TextSecondary)
+            if (settings.displayMode == DisplayMode.SPLIT) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(Color(0xFF1F334F))
+                        .border(1.dp, DeskColors.AccentBlue, RoundedCornerShape(50))
+                        .clickable { onUpdate { it.copy(swapSplitSides = !it.swapSplitSides) } }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SwapHoriz,
+                        contentDescription = "左右互換",
+                        tint = DeskColors.AccentBlue,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("左右互換", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = DeskColors.TextPrimary)
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(6.dp))
         ChipSelectorRow(
-            label = "默认显示模式",
+            label = "",
             options = listOf(
-                DisplayMode.SPLIT to "StandBy 雙欄（時鐘 + 互動卡片）",
+                DisplayMode.SPLIT to "雙欄（時鐘 + 卡片）",
                 DisplayMode.CLOCK to "全螢幕大時鐘",
-                DisplayMode.PHOTO_FRAME to "全螢幕電子相簿"
+                DisplayMode.PHOTO_FRAME to "全螢幕相簿"
             ),
             selected = settings.displayMode,
-            onSelect = { mode -> onUpdate { it.copy(displayMode = mode) } }
+            onSelect = { m -> onUpdate { it.copy(displayMode = m) } }
         )
-        Spacer(modifier = Modifier.height(10.dp))
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Left & Right side clearly split so user knows which is which!
+        val clockSideLabel = if (settings.displayMode != DisplayMode.SPLIT) {
+            "時鐘樣式"
+        } else if (settings.swapSplitSides) {
+            "右側：時鐘樣式"
+        } else {
+            "左側：時鐘樣式"
+        }
+        val widgetSideLabel = if (settings.swapSplitSides) "左側：小工具卡片" else "右側：小工具卡片"
+
         ChipSelectorRow(
-            label = "时钟风格",
+            label = clockSideLabel,
             options = listOf(
-                ClockStyle.STANDBY_BUBBLE to "StandBy 泡泡大字",
-                ClockStyle.STANDBY_SQUARE to "StandBy 方形指針",
-                ClockStyle.STANDBY_ROUND to "StandBy 圓形指針",
-                ClockStyle.STANDBY_FLOAT to "StandBy 漸層大字",
+                ClockStyle.STANDBY_BUBBLE to "泡泡大字",
+                ClockStyle.STANDBY_SQUARE to "方形指針",
+                ClockStyle.STANDBY_ROUND to "圓形指針",
+                ClockStyle.STANDBY_FLOAT to "漸層大字",
                 ClockStyle.FLIP to "質感翻頁",
                 ClockStyle.MINIMAL to "極簡細體"
             ),
             selected = settings.clockStyle,
-            onSelect = { style -> onUpdate { it.copy(clockStyle = style) } }
+            onSelect = { s -> onUpdate { it.copy(clockStyle = s) } }
         )
-        Spacer(modifier = Modifier.height(10.dp))
-        ChipSelectorRow(
-            label = "雙欄右側小工具",
-            options = StandByWidget.entries.map { it to it.label },
-            selected = settings.activeRightWidget,
-            onSelect = { w -> onUpdate { it.copy(activeRightWidget = w) } }
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-        ChipSelectorRow(
-            label = "StandBy 配色主题",
-            options = ClockTheme.entries.map { it to it.label },
-            selected = settings.clockTheme,
-            onSelect = { theme -> onUpdate { it.copy(clockTheme = theme) } }
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        ToggleRow(
-            "右上角顯示綠色圓形充電進度環",
-            "開啟顯示 Apple 風格綠色圓形充電環；關閉顯示電量 + 溫度膠囊",
-            settings.useCircularBatteryRing
-        ) { v -> onUpdate { it.copy(useCircularBatteryRing = v) } }
-        ToggleRow(
-            "顯示下一個系統鬧鐘 (⏰ 上午6:50)",
-            "自動讀取手機系統下一個鬧鐘並顯示在大時鐘右下角",
-            settings.showNextAlarmBadge
-        ) { v -> onUpdate { it.copy(showNextAlarmBadge = v) } }
-        ToggleRow(
-            "夜间微光暗红模式 (iPhone Night Mode)",
-            "房间光线偏暗时自动将时钟切换为不刺眼的护眼暗红色，全黑后再自动息屏",
-            settings.nightRedModeInDimLight
-        ) { v -> onUpdate { it.copy(nightRedModeInDimLight = v) } }
-        ToggleRow("24 小时制", "关闭后显示 AM/PM 12 小时制", settings.use24HourFormat) { v ->
-            onUpdate { it.copy(use24HourFormat = v) }
+
+        if (settings.displayMode == DisplayMode.SPLIT) {
+            Spacer(modifier = Modifier.height(10.dp))
+            ChipSelectorRow(
+                label = widgetSideLabel,
+                options = StandByWidget.entries.map { it to it.label },
+                selected = settings.activeRightWidget,
+                onSelect = { w -> onUpdate { it.copy(activeRightWidget = w) } }
+            )
         }
-        ToggleRow("显示秒数", "在数字时钟旁显示实时秒数", settings.showSeconds) { v ->
-            onUpdate { it.copy(showSeconds = v) }
-        }
-        ToggleRow("全屏相簿角落显示时间", "在电子相簿模式左下角叠印时钟日期", settings.photoOverlayClock) { v ->
-            onUpdate { it.copy(photoOverlayClock = v) }
+
+        Spacer(modifier = Modifier.height(10.dp))
+        // Color Theme Swatches
+        Text("主題配色", fontSize = 13.sp, color = DeskColors.TextSecondary)
+        Spacer(modifier = Modifier.height(6.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            ClockTheme.entries.forEach { theme ->
+                val selected = theme == settings.clockTheme
+                val dotColor = when (theme) {
+                    ClockTheme.CLASSIC_WHITE -> Color(0xFFF1F5F9)
+                    ClockTheme.WARM_AMBER -> Color(0xFFFF9F0A)
+                    ClockTheme.OCEAN_BLUE -> Color(0xFF5AC8FA)
+                    ClockTheme.NEON_ROSE -> Color(0xFFBF5AF2)
+                    ClockTheme.NIGHT_RED -> Color(0xFFFF453A)
+                }
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(if (selected) Color(0xFF1D3B60) else Color(0xFF182030))
+                        .border(
+                            1.dp,
+                            if (selected) DeskColors.AccentBlue else DeskColors.DividerSubtle,
+                            RoundedCornerShape(50)
+                        )
+                        .clickable { onUpdate { it.copy(clockTheme = theme) } }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(dotColor))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = theme.label,
+                        fontSize = 12.sp,
+                        color = if (selected) DeskColors.TextPrimary else DeskColors.TextSecondary
+                    )
+                }
+            }
         }
     }
 
-    SettingsCard(title = "即時天氣地區設定（免 API Key）") {
+    // 2. Simplified Screen, Light-Off Sleep & Display Toggles (no complex lux sliders!)
+    SettingsCard(title = "螢幕常亮與關燈息屏") {
+        ToggleRow(
+            "橫屏時保持螢幕常亮",
+            "手機橫放桌面不休眠，拿直時自動恢復系統鎖屏",
+            settings.keepScreenOnInLandscape
+        ) { v -> onUpdate { it.copy(keepScreenOnInLandscape = v) } }
+
+        ToggleRow(
+            "關燈自動息屏（開燈自動亮回）",
+            "透過環境光感應器，房間全暗自動關閉畫面，開燈後自動喚醒" +
+                if (light.hasSensor && light.lux >= 0f) "（目前光線 ${"%.0f".format(light.lux)} Lux）" else "",
+            settings.darkRoomSleepEnabled
+        ) { v -> onUpdate { it.copy(darkRoomSleepEnabled = v) } }
+
+        ToggleRow(
+            "夜間微光暗紅模式",
+            "房間偏暗時自動切換為不刺眼的護眼暗紅色時鐘",
+            settings.nightRedModeInDimLight
+        ) { v -> onUpdate { it.copy(nightRedModeInDimLight = v) } }
+
+        ToggleRow(
+            "常駐顯示右上角充電圓環",
+            "預設關閉以保持畫面極簡，輕觸螢幕時仍會自動浮現電量環",
+            settings.alwaysShowBatteryRing
+        ) { v -> onUpdate { it.copy(alwaysShowBatteryRing = v) } }
+
+        ToggleRow(
+            "24 小時制",
+            "關閉後顯示 12 小時制（如 9:43）",
+            settings.use24HourFormat
+        ) { v -> onUpdate { it.copy(use24HourFormat = v) } }
+
+        ToggleRow(
+            "強制鎖定橫屏",
+            "平放桌面時也維持橫屏顯示",
+            settings.forceLandscape
+        ) { v -> onUpdate { it.copy(forceLandscape = v) } }
+
+        ToggleRow(
+            "OLED 防燒屏微移",
+            "每分鐘輕微平移畫面數像素，保護舊螢幕",
+            settings.oledBurnInProtection
+        ) { v -> onUpdate { it.copy(oledBurnInProtection = v) } }
+    }
+
+    // 3. Auto-Location Weather Card
+    SettingsCard(title = "自動定位天氣") {
+        ToggleRow(
+            "自動定位抓取當地天氣",
+            "目前地區：${weather.city}（連動手機定位權限，無需手動輸入）",
+            settings.weatherAutoLocation
+        ) { enabled ->
+            onUpdate { it.copy(weatherAutoLocation = enabled) }
+            if (enabled) onRequestLocationWeather()
+        }
+
+        if (settings.weatherAutoLocation) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Button(
+                onClick = onRequestLocationWeather,
+                colors = ButtonDefaults.buttonColors(containerColor = DeskColors.AccentBlue)
+            ) {
+                Icon(Icons.Rounded.MyLocation, contentDescription = null, tint = Color(0xFF06101E), modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("立即定位並更新天氣", color = Color(0xFF06101E), fontWeight = FontWeight.SemiBold)
+            }
+        } else {
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    DeskTextField(
+                        label = "手動指定城市",
+                        value = cityInput,
+                        placeholder = "台北、台中、高雄...",
+                        onValueChange = { cityInput = it }
+                    )
+                }
+                Button(
+                    onClick = { onSearchWeatherCity(cityInput) },
+                    colors = ButtonDefaults.buttonColors(containerColor = DeskColors.AccentBlue)
+                ) {
+                    Text("套用", color = Color(0xFF06101E), fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MediaAndSmartHomeSection(
+    settings: DeskHubSettings,
+    localPhotoCount: Int,
+    googleCachedPhotoCount: Int,
+    googlePhotosStatus: String?,
+    onUpdateSettings: ((DeskHubSettings) -> DeskHubSettings) -> Unit,
+    onUpdateSmartHomeTile: (SmartHomeTile) -> Unit,
+    onLaunchMiHome: () -> Unit,
+    onLaunchGoogleHome: () -> Unit,
+    onPickLocalPhotos: () -> Unit,
+    onPickLocalFolder: () -> Unit,
+    onClearLocalPhotos: () -> Unit,
+    onGoogleAuth: () -> Unit,
+    onLaunchGooglePicker: () -> Unit,
+    onClearGooglePhotos: () -> Unit,
+    onDisconnectGoogle: () -> Unit
+) {
+    // Local & Google Photos
+    SettingsCard(title = "電子相簿來源") {
+        ChipSelectorRow(
+            label = "輪播來源",
+            options = listOf(
+                PhotoSource.ALL to "本地 + Google Photos",
+                PhotoSource.LOCAL_ONLY to "僅本地相冊",
+                PhotoSource.GOOGLE_PHOTOS_ONLY to "僅 Google Photos"
+            ),
+            selected = settings.photoSource,
+            onSelect = { src -> onUpdateSettings { it.copy(photoSource = src) } }
+        )
+        Spacer(modifier = Modifier.height(10.dp))
         Text(
-            text = "目前地區：${settings.weatherCity}（${"%.2f".format(settings.weatherLatitude)}, ${"%.2f".format(settings.weatherLongitude)}）",
-            fontSize = 13.sp,
+            text = "已選本地照片：$localPhotoCount 張 · Google Photos 緩存：$googleCachedPhotoCount 張",
+            fontSize = 12.sp,
             color = DeskColors.TextSecondary
         )
         Spacer(modifier = Modifier.height(8.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Box(modifier = Modifier.weight(1f)) {
-                DeskTextField(
-                    label = "城市或地區名稱",
-                    value = cityInput,
-                    placeholder = "台北、台中、高雄、Tokyo...",
-                    onValueChange = { cityInput = it }
-                )
-            }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(
-                onClick = { onSearchWeatherCity(cityInput) },
+                onClick = onPickLocalPhotos,
                 colors = ButtonDefaults.buttonColors(containerColor = DeskColors.AccentBlue)
             ) {
-                Text("搜尋套用", color = Color(0xFF06101E), fontWeight = FontWeight.SemiBold)
+                Text("選本地照片", color = Color(0xFF06101E), fontWeight = FontWeight.SemiBold)
+            }
+            OutlinedButton(onClick = onPickLocalFolder) {
+                Text("綁定資料夾")
+            }
+            if (localPhotoCount > 0 || settings.localFolderUri.isNotBlank()) {
+                OutlinedButton(onClick = onClearLocalPhotos) {
+                    Text("清空", color = DeskColors.DangerRed)
+                }
             }
         }
+        Spacer(modifier = Modifier.height(12.dp))
+        HorizontalDivider(color = DeskColors.DividerSubtle)
+        Spacer(modifier = Modifier.height(10.dp))
+
+        DeskTextField(
+            label = "Google Photos OAuth Client ID（選填）",
+            value = settings.googleOAuthClientId,
+            placeholder = "xxxxx.apps.googleusercontent.com",
+            onValueChange = { v -> onUpdateSettings { it.copy(googleOAuthClientId = v) } }
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = onGoogleAuth,
+                colors = ButtonDefaults.buttonColors(containerColor = DeskColors.AccentTeal)
+            ) {
+                Text("1. 授權 Google", color = Color(0xFF041C1A), fontWeight = FontWeight.SemiBold)
+            }
+            Button(
+                onClick = onLaunchGooglePicker,
+                enabled = settings.googleAccessToken.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = DeskColors.AccentBlue)
+            ) {
+                Text("2. 挑選照片", color = Color(0xFF06101E), fontWeight = FontWeight.SemiBold)
+            }
+            if (googleCachedPhotoCount > 0) {
+                OutlinedButton(onClick = onClearGooglePhotos) { Text("清緩存") }
+            }
+            if (settings.googleAccessToken.isNotBlank()) {
+                OutlinedButton(onClick = onDisconnectGoogle) { Text("斷開", color = DeskColors.DangerRed) }
+            }
+        }
+        if (!googlePhotosStatus.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(text = googlePhotosStatus, fontSize = 12.sp, color = DeskColors.AccentBlue)
+        }
+        SliderRow(
+            title = "相簿輪播間隔",
+            valueText = "${settings.slideshowIntervalSec} 秒",
+            value = settings.slideshowIntervalSec.toFloat(),
+            range = 5f..120f,
+            onValueChange = { v -> onUpdateSettings { it.copy(slideshowIntervalSec = v.roundToInt()) } }
+        )
     }
 
-    SettingsCard(title = "智慧家電 2×2 快捷開關設定") {
+    // Smart Home & Mi Home Guide
+    SettingsCard(title = "智慧家電 2×2 快捷開關（支援米家 / Home Assistant）") {
         Text(
-            text = "點擊雙欄右側「智慧家電」4 格按鈕可一鍵切換狀態，並發送對應 Webhook 給 Home Assistant / IFTTT / Shelly。",
+            text = "如何連接小米「米家」？\n• 米家 App 本身沒有開放第三方免費 API，但你可以：\n  1. 點下方按鈕直接開啟「米家」或「Google Home」快速控制。\n  2. 若家裡有裝 Home Assistant（已內建小米官方 Xiaomi Home 集成），把對應的 Webhook URL 貼進下方按鍵，就能在 DeskHub 裡真正一鍵開關米家所有的燈和插座！",
             fontSize = 12.sp,
             color = DeskColors.TextSecondary,
-            lineHeight = 17.sp
+            lineHeight = 18.sp
         )
         Spacer(modifier = Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(
+                onClick = onLaunchMiHome,
+                colors = ButtonDefaults.buttonColors(containerColor = DeskColors.AccentTeal)
+            ) {
+                Text("開啟米家 App", color = Color(0xFF041C1A), fontWeight = FontWeight.SemiBold)
+            }
+            OutlinedButton(onClick = onLaunchGoogleHome) {
+                Text("開啟 Google Home")
+            }
+        }
+        Spacer(modifier = Modifier.height(12.dp))
+
         settings.smartHomeTiles.forEachIndexed { idx, tile ->
             Column(
                 modifier = Modifier
@@ -470,7 +773,7 @@ private fun DisplaySettingsSection(
                     onSelect = { ic -> onUpdateSmartHomeTile(tile.copy(icon = ic)) }
                 )
                 DeskTextField(
-                    label = "開啟 Webhook URL（可留空僅本地切換）",
+                    label = "開啟 Webhook URL（Home Assistant / IFTTT，可留空）",
                     value = tile.onUrl,
                     placeholder = "http://192.168.1.100:8123/api/services/light/turn_on",
                     onValueChange = { v -> onUpdateSmartHomeTile(tile.copy(onUrl = v)) }
@@ -484,245 +787,6 @@ private fun DisplaySettingsSection(
             }
         }
     }
-
-    SettingsCard(title = "横屏常亮与防烧屏保护") {
-        ToggleRow(
-            "横屏时保持屏幕常亮",
-            "手机横放在支架上自动防止休眠锁屏，竖屏时恢复系统自动息屏",
-            settings.keepScreenOnInLandscape
-        ) { v -> onUpdate { it.copy(keepScreenOnInLandscape = v) } }
-
-        ToggleRow(
-            "始终保持屏幕常亮（不限横竖屏）",
-            "无论横屏还是竖屏，打开 DeskHub 时都保持常亮",
-            settings.keepScreenOnAlways
-        ) { v -> onUpdate { it.copy(keepScreenOnAlways = v) } }
-
-        ToggleRow(
-            "强制锁定横屏显示",
-            "即使平放桌面也锁定横向桌面时钟布局",
-            settings.forceLandscape
-        ) { v -> onUpdate { it.copy(forceLandscape = v) } }
-
-        ToggleRow(
-            "OLED 防烧屏像素微移",
-            "每分钟轻微平移画面数像素，大幅延长旧 AMOLED 屏幕寿命",
-            settings.oledBurnInProtection
-        ) { v -> onUpdate { it.copy(oledBurnInProtection = v) } }
-
-        SliderRow(
-            title = "相簿轮播间隔",
-            valueText = "${settings.slideshowIntervalSec} 秒",
-            value = settings.slideshowIntervalSec.toFloat(),
-            range = 5f..120f,
-            onValueChange = { v -> onUpdate { it.copy(slideshowIntervalSec = v.roundToInt()) } }
-        )
-    }
-}
-
-@Composable
-private fun LightSensorSettingsSection(
-    settings: DeskHubSettings,
-    light: LightReading,
-    onUpdate: ((DeskHubSettings) -> DeskHubSettings) -> Unit
-) {
-    SettingsCard(title = "实时环境光传感器读数") {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column {
-                Text(
-                    text = if (light.hasSensor && light.lux >= 0f) {
-                        "${"%.1f".format(light.lux)} Lux"
-                    } else if (light.hasSensor) {
-                        "等待传感器数据..."
-                    } else {
-                        "此设备未检测到环境光传感器"
-                    },
-                    fontSize = 26.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = DeskColors.AccentBlue
-                )
-                Text(
-                    text = "参考值：全黑房间 0~2 Lux · 夜灯 5~15 Lux · 室内开灯 80~300 Lux",
-                    fontSize = 12.sp,
-                    color = DeskColors.TextSecondary
-                )
-            }
-        }
-    }
-
-    SettingsCard(title = "关灯自动息屏策略") {
-        ToggleRow(
-            "启用关灯自动息屏",
-            "当房间光线低于阈值并持续一段时间后自动关闭画面",
-            settings.darkRoomSleepEnabled
-        ) { v -> onUpdate { it.copy(darkRoomSleepEnabled = v) } }
-
-        Spacer(modifier = Modifier.height(6.dp))
-        ChipSelectorRow(
-            label = "息屏方式",
-            options = listOf(
-                DarkSleepMode.OLED_BLACKOUT to "OLED 纯黑待机（支持开灯自动唤醒）",
-                DarkSleepMode.SYSTEM_SCREEN_OFF to "释放常亮由系统物理熄屏（适合 LCD）"
-            ),
-            selected = settings.sleepMode,
-            onSelect = { m -> onUpdate { it.copy(sleepMode = m) } }
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-
-        SliderRow(
-            title = "关灯判定阈值",
-            valueText = "≤ ${"%.0f".format(settings.darkLuxThreshold)} Lux",
-            value = settings.darkLuxThreshold,
-            range = 1f..30f,
-            onValueChange = { v ->
-                val dark = v.roundToInt().toFloat()
-                onUpdate {
-                    it.copy(
-                        darkLuxThreshold = dark,
-                        wakeLuxThreshold = maxOf(it.wakeLuxThreshold, dark + 4f)
-                    )
-                }
-            }
-        )
-        SliderRow(
-            title = "变暗后延迟息屏时间",
-            valueText = "${settings.darkDelaySeconds} 秒",
-            value = settings.darkDelaySeconds.toFloat(),
-            range = 5f..60f,
-            onValueChange = { v -> onUpdate { it.copy(darkDelaySeconds = v.roundToInt()) } }
-        )
-        ToggleRow(
-            "开灯后自动亮屏恢复",
-            "在 OLED 纯黑待机模式下，光线恢复高于唤醒阈值自动点亮时钟",
-            settings.wakeOnLightReturn
-        ) { v -> onUpdate { it.copy(wakeOnLightReturn = v) } }
-
-        if (settings.wakeOnLightReturn) {
-            SliderRow(
-                title = "开灯唤醒阈值（防抖迟滞）",
-                valueText = "≥ ${"%.0f".format(settings.wakeLuxThreshold)} Lux",
-                value = settings.wakeLuxThreshold,
-                range = 5f..60f,
-                onValueChange = { v -> onUpdate { it.copy(wakeLuxThreshold = v.roundToInt().toFloat()) } }
-            )
-        }
-    }
-}
-
-@Composable
-private fun PhotoSettingsSection(
-    settings: DeskHubSettings,
-    localPhotoCount: Int,
-    googleCachedPhotoCount: Int,
-    googlePhotosStatus: String?,
-    onUpdateSettings: ((DeskHubSettings) -> DeskHubSettings) -> Unit,
-    onPickLocalPhotos: () -> Unit,
-    onPickLocalFolder: () -> Unit,
-    onClearLocalPhotos: () -> Unit,
-    onGoogleAuth: () -> Unit,
-    onLaunchGooglePicker: () -> Unit,
-    onClearGooglePhotos: () -> Unit,
-    onDisconnectGoogle: () -> Unit
-) {
-    SettingsCard(title = "照片来源筛选") {
-        ChipSelectorRow(
-            label = "轮播显示来源",
-            options = listOf(
-                PhotoSource.ALL to "本地 + Google Photos",
-                PhotoSource.LOCAL_ONLY to "仅本地相册",
-                PhotoSource.GOOGLE_PHOTOS_ONLY to "仅 Google Photos"
-            ),
-            selected = settings.photoSource,
-            onSelect = { src -> onUpdateSettings { it.copy(photoSource = src) } }
-        )
-    }
-
-    SettingsCard(title = "手机本地相册（免配置，立即可用）") {
-        Text(
-            text = "当前已加载本地照片：$localPhotoCount 张" +
-                if (settings.localFolderUri.isNotBlank()) "（已绑定文件夹）" else "",
-            fontSize = 13.sp,
-            color = DeskColors.TextSecondary
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(
-                onClick = onPickLocalPhotos,
-                colors = ButtonDefaults.buttonColors(containerColor = DeskColors.AccentBlue)
-            ) {
-                Text("挑选多张照片", color = Color(0xFF06101E), fontWeight = FontWeight.SemiBold)
-            }
-            OutlinedButton(onClick = onPickLocalFolder) {
-                Text("绑定整个文件夹")
-            }
-            if (localPhotoCount > 0 || settings.localFolderUri.isNotBlank()) {
-                OutlinedButton(onClick = onClearLocalPhotos) {
-                    Text("清空", color = DeskColors.DangerRed)
-                }
-            }
-        }
-    }
-
-    SettingsCard(title = "Google Photos Picker API 电子相簿") {
-        Text(
-            text = "已缓存 Google Photos 照片：$googleCachedPhotoCount 张 · " +
-                if (settings.googleAccessToken.isNotBlank()) "已授权连接" else "尚未授权",
-            fontSize = 13.sp,
-            color = if (settings.googleAccessToken.isNotBlank()) DeskColors.SafeGreen else DeskColors.TextSecondary
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = "配置说明：在 Google Cloud Console 启用「Google Photos Picker API」，创建 Android / 桌面应用 OAuth 2.0 Client ID（回调 URI：${GooglePhotosPickerClient.REDIRECT_URI}），填入下方即可安全挑图并缓存到本地长期轮播。",
-            fontSize = 12.sp,
-            color = DeskColors.TextSecondary,
-            lineHeight = 18.sp
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-        DeskTextField(
-            label = "Google OAuth Client ID",
-            value = settings.googleOAuthClientId,
-            placeholder = "xxxxx.apps.googleusercontent.com",
-            onValueChange = { v -> onUpdateSettings { it.copy(googleOAuthClientId = v) } }
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(
-                onClick = onGoogleAuth,
-                colors = ButtonDefaults.buttonColors(containerColor = DeskColors.AccentTeal)
-            ) {
-                Text(
-                    if (settings.googleAccessToken.isNotBlank()) "重新授权 Google" else "1. 登录授权 Google",
-                    color = Color(0xFF041C1A),
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-            Button(
-                onClick = onLaunchGooglePicker,
-                enabled = settings.googleAccessToken.isNotBlank(),
-                colors = ButtonDefaults.buttonColors(containerColor = DeskColors.AccentBlue)
-            ) {
-                Text("2. 从 Google Photos 选图", color = Color(0xFF06101E), fontWeight = FontWeight.SemiBold)
-            }
-            if (googleCachedPhotoCount > 0) {
-                OutlinedButton(onClick = onClearGooglePhotos) {
-                    Text("清缓存")
-                }
-            }
-            if (settings.googleAccessToken.isNotBlank()) {
-                OutlinedButton(onClick = onDisconnectGoogle) {
-                    Text("断开", color = DeskColors.DangerRed)
-                }
-            }
-        }
-        if (!googlePhotosStatus.isNullOrBlank()) {
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(text = googlePhotosStatus, fontSize = 12.sp, color = DeskColors.AccentBlue)
-        }
-    }
 }
 
 @Composable
@@ -732,9 +796,9 @@ private fun GeminiSettingsSection(
     onToggleWakeWord: (Boolean) -> Unit,
     onLaunchSystemGemini: () -> Unit
 ) {
-    SettingsCard(title = "方案 A：App 内置 Gemini 语音助手（含设闹钟 / 倒计时 / 控屏）") {
+    SettingsCard(title = "內建 Gemini 語音助手（支援設鬧鐘 / 倒計時）") {
         DeskTextField(
-            label = "Gemini API Key (Google AI Studio 获取)",
+            label = "Gemini API Key (Google AI Studio)",
             value = settings.geminiApiKey,
             placeholder = "AIza...",
             isSecret = true,
@@ -742,57 +806,36 @@ private fun GeminiSettingsSection(
         )
         Spacer(modifier = Modifier.height(10.dp))
         ChipSelectorRow(
-            label = "模型选择",
+            label = "模型",
             options = listOf(
-                "gemini-2.5-flash" to "gemini-2.5-flash（快/推荐）",
-                "gemini-2.5-pro" to "gemini-2.5-pro（更强）"
+                "gemini-2.5-flash" to "gemini-2.5-flash（快/推薦）",
+                "gemini-2.5-pro" to "gemini-2.5-pro（更強）"
             ),
             selected = settings.geminiModel,
             onSelect = { m -> onUpdateSettings { it.copy(geminiModel = m) } }
         )
-        Spacer(modifier = Modifier.height(10.dp))
-        ChipSelectorRow(
-            label = "语音识别与播报语言",
-            options = listOf(
-                "zh-TW" to "中文（繁体/台湾）",
-                "zh-CN" to "中文（简体）",
-                "en-US" to "English"
-            ),
-            selected = settings.speechLanguageTag,
-            onSelect = { lang -> onUpdateSettings { it.copy(speechLanguageTag = lang) } }
-        )
         Spacer(modifier = Modifier.height(8.dp))
-        ToggleRow("开启语音朗读回复 (TTS)", "Gemini 回复后自动用语音念出来", settings.ttsEnabled) { v ->
+        ToggleRow("語音朗讀回覆 (TTS)", "Gemini 回覆後自動念出", settings.ttsEnabled) { v ->
             onUpdateSettings { it.copy(ttsEnabled = v) }
         }
         ToggleRow(
-            "App 内语音唤醒词监听（实验性）",
-            "在桌面画面持续监听麦克风，喊出唤醒词自动弹出 Gemini（需保持联网，更省电的方式见下方系统唤醒）",
+            "App 內語音喚醒監聽（實驗性）",
+            "在桌面直接喊出喚醒詞跳出 Gemini",
             settings.wakeWordEnabled
         ) { v -> onToggleWakeWord(v) }
-
-        if (settings.wakeWordEnabled) {
-            Spacer(modifier = Modifier.height(6.dp))
-            DeskTextField(
-                label = "自定义唤醒词（逗号分隔）",
-                value = settings.wakeWords,
-                placeholder = "gemini,杰米尼,小助手",
-                onValueChange = { v -> onUpdateSettings { it.copy(wakeWords = v) } }
-            )
-        }
     }
 
-    SettingsCard(title = "方案 B：联动系统 Gemini / 原生「Hey Google」免手唤醒") {
+    SettingsCard(title = "系統 Gemini / 原生「Hey Google」免手喚醒") {
         Text(
-            text = "在旧安卓手机的「Google App → 设置 → Google 助理 / Gemini → Hey Google 与 Voice Match」中开启「Hey Google」并允许锁屏/充电时响应。由于 DeskHub 保持横屏常亮，直接喊「Hey Google」就能无缝唤起原生 Gemini 设定闹钟、控制智能家居，几乎零额外耗电！",
+            text = "在手機「Google App → 設定 → Gemini / Google 助理」開啟「Hey Google」，橫屏常亮時直接喊就能原生喚起 Gemini 設鬧鐘與控家電。",
             fontSize = 12.sp,
             color = DeskColors.TextSecondary,
             lineHeight = 18.sp
         )
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(8.dp))
         ToggleRow(
-            "桌面 Gemini 按钮直接唤起系统 Gemini App",
-            "关闭则打开 App 内置 Gemini 语音浮窗（浮窗内也可随时切换系统 Gemini）",
+            "桌面 Gemini 按鈕直接喚起系統 Gemini",
+            "關閉則開啟 App 內建語音浮窗",
             settings.preferSystemGeminiOnButton
         ) { v -> onUpdateSettings { it.copy(preferSystemGeminiOnButton = v) } }
         Spacer(modifier = Modifier.height(8.dp))
@@ -802,302 +845,37 @@ private fun GeminiSettingsSection(
         ) {
             Icon(Icons.Rounded.OpenInNew, contentDescription = null, tint = Color(0xFF0A0614), modifier = Modifier.size(16.dp))
             Spacer(modifier = Modifier.width(6.dp))
-            Text("立即测试唤起系统 Gemini", color = Color(0xFF0A0614), fontWeight = FontWeight.SemiBold)
+            Text("測試喚起系統 Gemini", color = Color(0xFF0A0614), fontWeight = FontWeight.SemiBold)
         }
     }
 }
 
 @Composable
-private fun BatterySettingsSection(
+private fun BatteryAndUpdateSection(
     settings: DeskHubSettings,
     battery: BatteryState,
     webhookLogs: List<WebhookLogEntry>,
+    updateUi: UpdateUiState,
     onUpdateSettings: ((DeskHubSettings) -> DeskHubSettings) -> Unit,
     onApplyPlugPreset: (SmartPlugPreset) -> Unit,
     onTestPlugOff: () -> Unit,
     onTestPlugOn: () -> Unit,
     onToggleBgService: (Boolean) -> Unit,
-    onOpenSystemBatterySettings: () -> Unit
-) {
-    // Live Battery Telemetry Card
-    SettingsCard(title = "实时电池健康监测") {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            MetricBox("当前电量", if (battery.levelPercent >= 0) "${battery.levelPercent}%" else "--", DeskColors.AccentBlue)
-            MetricBox("充电状态", battery.pluggedType.label, if (battery.isCharging) DeskColors.SafeGreen else DeskColors.TextSecondary)
-            MetricBox(
-                "电池温度",
-                if (battery.temperatureCelsius > 0f) "${"%.1f".format(battery.temperatureCelsius)}°C" else "--",
-                if (battery.temperatureCelsius >= settings.maxSafeTempCelsius) DeskColors.DangerRed else DeskColors.AccentTeal
-            )
-            MetricBox("健康 / 电压", "${battery.healthLabel}\n${battery.voltageMv}mV", DeskColors.TextPrimary)
-        }
-    }
-
-    // Thermal Protection + System Battery Limit Shortcut
-    SettingsCard(title = "电池高温保护 & 系统充电上限快捷跳转") {
-        SliderRow(
-            title = "安全温度上限（超过触发过热保护）",
-            valueText = "${"%.0f".format(settings.maxSafeTempCelsius)}°C",
-            value = settings.maxSafeTempCelsius,
-            range = 35f..46f,
-            onValueChange = { v -> onUpdateSettings { it.copy(maxSafeTempCelsius = v.roundToInt().toFloat()) } }
-        )
-        ToggleRow(
-            "温度偏高自动降低屏幕亮度",
-            "电池温度达到「上限 - 2°C」时自动调低屏幕亮度降温",
-            settings.thermalDimProtection
-        ) { v -> onUpdateSettings { it.copy(thermalDimProtection = v) } }
-
-        ToggleRow(
-            "电池过热自动进入黑屏休眠",
-            "超过安全温度上限时自动关闭桌面画面并触发智能插座断电，降温后自动恢复",
-            settings.thermalAutoSleep
-        ) { v -> onUpdateSettings { it.copy(thermalAutoSleep = v) } }
-
-        Spacer(modifier = Modifier.height(8.dp))
-        HorizontalDivider(color = DeskColors.DividerSubtle)
-        Spacer(modifier = Modifier.height(10.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("系统自带 80% 充电保护设置", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = DeskColors.TextPrimary)
-                Text(
-                    "Pixel（充电优化 80%）、三星（保护电池 80%）、华硕/索尼/小米部分机型原生支持硬件级限充，强烈建议同时开启。",
-                    fontSize = 12.sp,
-                    color = DeskColors.TextSecondary,
-                    lineHeight = 17.sp
-                )
-            }
-            Spacer(modifier = Modifier.width(12.dp))
-            Button(
-                onClick = onOpenSystemBatterySettings,
-                colors = ButtonDefaults.buttonColors(containerColor = DeskColors.AccentTeal)
-            ) {
-                Icon(Icons.Rounded.Thermostat, contentDescription = null, tint = Color(0xFF041C1A), modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(5.dp))
-                Text("跳转系统设置", color = Color(0xFF041C1A), fontWeight = FontWeight.SemiBold)
-            }
-        }
-    }
-
-    // Smart Plug Webhook Automation
-    SettingsCard(title = "智能插座 Webhook 防过充联动（免 Root 物理断电）") {
-        ToggleRow(
-            "启用智能插座自动断电/复充",
-            "充到上限发请求给智能插座断电，掉到下限自动通电，避免旧电池长期 100% 满电鼓包",
-            settings.batteryGuardEnabled
-        ) { v -> onUpdateSettings { it.copy(batteryGuardEnabled = v) } }
-
-        ToggleRow(
-            "开启后台前台服务持续守护",
-            "即使临时切出 DeskHub 到其他 App，电池监控与插座断电仍持续运行",
-            settings.backgroundGuardServiceEnabled
-        ) { v -> onToggleBgService(v) }
-
-        SliderRow(
-            title = "停止充电上限（触发断电）",
-            valueText = "${settings.chargeStopPercent}%",
-            value = settings.chargeStopPercent.toFloat(),
-            range = 60f..95f,
-            onValueChange = { v ->
-                val stop = v.roundToInt()
-                onUpdateSettings {
-                    it.copy(
-                        chargeStopPercent = stop,
-                        chargeResumePercent = minOf(it.chargeResumePercent, stop - 10)
-                    )
-                }
-            }
-        )
-        SliderRow(
-            title = "恢复充电下限（触发通电）",
-            valueText = "${settings.chargeResumePercent}%",
-            value = settings.chargeResumePercent.toFloat(),
-            range = 20f..75f,
-            onValueChange = { v ->
-                val resume = v.roundToInt().coerceAtMost(settings.chargeStopPercent - 10)
-                onUpdateSettings { it.copy(chargeResumePercent = resume) }
-            }
-        )
-
-        Spacer(modifier = Modifier.height(8.dp))
-        ChipSelectorRow(
-            label = "一键套用智能插座模板",
-            options = listOf(
-                SmartPlugPreset.HOME_ASSISTANT to "Home Assistant",
-                SmartPlugPreset.IFTTT to "IFTTT",
-                SmartPlugPreset.SHELLY to "Shelly / 局域网",
-                SmartPlugPreset.CUSTOM to "自定义"
-            ),
-            selected = settings.smartPlugPreset,
-            onSelect = onApplyPlugPreset
-        )
-
-        Spacer(modifier = Modifier.height(12.dp))
-        Text("① 达到上限时 — 断电 Webhook", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = DeskColors.WarnAmber)
-        Spacer(modifier = Modifier.height(6.dp))
-        DeskTextField(
-            label = "断电 URL",
-            value = settings.webhookOffUrl,
-            placeholder = "http://192.168.1.100:8123/api/services/switch/turn_off",
-            onValueChange = { v -> onUpdateSettings { it.copy(webhookOffUrl = v) } }
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(modifier = Modifier.width(120.dp)) {
-                DeskTextField(
-                    label = "Method",
-                    value = settings.webhookOffMethod,
-                    placeholder = "POST / GET",
-                    onValueChange = { v -> onUpdateSettings { it.copy(webhookOffMethod = v) } }
-                )
-            }
-            Box(modifier = Modifier.weight(1f)) {
-                DeskTextField(
-                    label = "JSON Body（GET 可留空）",
-                    value = settings.webhookOffBody,
-                    placeholder = """{"entity_id": "switch.desk_phone_charger"}""",
-                    onValueChange = { v -> onUpdateSettings { it.copy(webhookOffBody = v) } }
-                )
-            }
-        }
-        Spacer(modifier = Modifier.height(6.dp))
-        DeskTextField(
-            label = "Headers（每行一条 Key: Value，可留空）",
-            value = settings.webhookOffHeaders,
-            placeholder = "Authorization: Bearer YOUR_TOKEN",
-            onValueChange = { v -> onUpdateSettings { it.copy(webhookOffHeaders = v) } }
-        )
-
-        Spacer(modifier = Modifier.height(14.dp))
-        Text("② 低于下限时 — 通电 Webhook", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = DeskColors.SafeGreen)
-        Spacer(modifier = Modifier.height(6.dp))
-        DeskTextField(
-            label = "通电 URL",
-            value = settings.webhookOnUrl,
-            placeholder = "http://192.168.1.100:8123/api/services/switch/turn_on",
-            onValueChange = { v -> onUpdateSettings { it.copy(webhookOnUrl = v) } }
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(modifier = Modifier.width(120.dp)) {
-                DeskTextField(
-                    label = "Method",
-                    value = settings.webhookOnMethod,
-                    placeholder = "POST / GET",
-                    onValueChange = { v -> onUpdateSettings { it.copy(webhookOnMethod = v) } }
-                )
-            }
-            Box(modifier = Modifier.weight(1f)) {
-                DeskTextField(
-                    label = "JSON Body（GET 可留空）",
-                    value = settings.webhookOnBody,
-                    placeholder = """{"entity_id": "switch.desk_phone_charger"}""",
-                    onValueChange = { v -> onUpdateSettings { it.copy(webhookOnBody = v) } }
-                )
-            }
-        }
-        Spacer(modifier = Modifier.height(6.dp))
-        DeskTextField(
-            label = "Headers（每行一条 Key: Value，可留空）",
-            value = settings.webhookOnHeaders,
-            placeholder = "Authorization: Bearer YOUR_TOKEN",
-            onValueChange = { v -> onUpdateSettings { it.copy(webhookOnHeaders = v) } }
-        )
-
-        Spacer(modifier = Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(
-                onClick = onTestPlugOff,
-                colors = ButtonDefaults.buttonColors(containerColor = DeskColors.WarnAmber)
-            ) {
-                Icon(Icons.Rounded.PowerSettingsNew, contentDescription = null, tint = Color(0xFF1F1200), modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(5.dp))
-                Text("测试断电", color = Color(0xFF1F1200), fontWeight = FontWeight.SemiBold)
-            }
-            Button(
-                onClick = onTestPlugOn,
-                colors = ButtonDefaults.buttonColors(containerColor = DeskColors.SafeGreen)
-            ) {
-                Icon(Icons.Rounded.Bolt, contentDescription = null, tint = Color(0xFF041A07), modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(5.dp))
-                Text("测试通电", color = Color(0xFF041A07), fontWeight = FontWeight.SemiBold)
-            }
-        }
-
-        if (webhookLogs.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(12.dp))
-            Text("最近触发日志", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = DeskColors.TextSecondary)
-            Spacer(modifier = Modifier.height(6.dp))
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xFF090D16))
-                    .padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                webhookLogs.take(6).forEach { log ->
-                    Text(
-                        text = "[${log.timestamp}] ${if (log.success) "✅" else "❌"} ${log.action} → ${log.detail}",
-                        fontSize = 11.sp,
-                        color = if (log.success) DeskColors.SafeGreen else DeskColors.DangerRed
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun UpdateSettingsSection(
-    settings: DeskHubSettings,
-    updateUi: UpdateUiState,
-    onUpdateSettings: ((DeskHubSettings) -> DeskHubSettings) -> Unit,
+    onOpenSystemBatterySettings: () -> Unit,
     onCheckUpdates: () -> Unit,
     onDownloadAndInstall: () -> Unit,
     onRetryInstall: () -> Unit,
     onOpenPermissionSettings: () -> Unit
 ) {
-    SettingsCard(title = "GitHub 一键在线更新") {
+    // 1. One-Click GitHub Update right at top of this tab for convenience
+    SettingsCard(title = "GitHub 一鍵線上更新") {
         Text(
-            text = "当前安装版本：v${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})",
+            text = "目前版本：v${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})",
             fontSize = 14.sp,
             fontWeight = FontWeight.SemiBold,
             color = DeskColors.TextPrimary
         )
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = "每次有新代码推送到 GitHub 后，GitHub Actions 会自动编译并发布最新 APK Release。点击下方按钮即可在手机内一键下载并覆盖安装。",
-            fontSize = 12.sp,
-            color = DeskColors.TextSecondary,
-            lineHeight = 18.sp
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-
-        DeskTextField(
-            label = "GitHub 仓库 (owner/repo)",
-            value = settings.updateRepo,
-            placeholder = "sam88612/DeskHub",
-            onValueChange = { v -> onUpdateSettings { it.copy(updateRepo = v) } }
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        ToggleRow(
-            "启动 App 时自动静默检查更新",
-            "检测到 GitHub 有新版本时在桌面顶部弹出提示",
-            settings.autoCheckUpdateOnLaunch
-        ) { v -> onUpdateSettings { it.copy(autoCheckUpdateOnLaunch = v) } }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
+        Spacer(modifier = Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Button(
                 onClick = onCheckUpdates,
@@ -1105,12 +883,11 @@ private fun UpdateSettingsSection(
                 colors = ButtonDefaults.buttonColors(containerColor = DeskColors.AccentBlue)
             ) {
                 Text(
-                    if (updateUi.isChecking) "正在检查..." else "检查 GitHub 最新版本",
+                    if (updateUi.isChecking) "檢查中..." else "檢查最新版本",
                     color = Color(0xFF06101E),
                     fontWeight = FontWeight.SemiBold
                 )
             }
-
             if (updateUi.release != null) {
                 Button(
                     onClick = onDownloadAndInstall,
@@ -1120,15 +897,14 @@ private fun UpdateSettingsSection(
                     )
                 ) {
                     val label = when {
-                        updateUi.isDownloading -> "下载中 ${updateUi.downloadProgress}%"
-                        updateUi.release.isNewer -> "一键更新到 ${updateUi.release.tagName}"
-                        else -> "重新下载 ${updateUi.release.tagName}"
+                        updateUi.isDownloading -> "下載中 ${updateUi.downloadProgress}%"
+                        updateUi.release.isNewer -> "一鍵更新 ${updateUi.release.tagName}"
+                        else -> "重新下載 ${updateUi.release.tagName}"
                     }
                     Text(label, color = Color(0xFF041A07), fontWeight = FontWeight.SemiBold)
                 }
             }
         }
-
         if (updateUi.isDownloading) {
             Spacer(modifier = Modifier.height(10.dp))
             LinearProgressIndicator(
@@ -1138,13 +914,12 @@ private fun UpdateSettingsSection(
                 trackColor = DeskColors.DividerSubtle
             )
         }
-
         if (updateUi.needsInstallPermission || updateUi.downloadedApk != null) {
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (updateUi.needsInstallPermission) {
                     OutlinedButton(onClick = onOpenPermissionSettings) {
-                        Text("去开启「安装未知应用」权限", color = DeskColors.WarnAmber)
+                        Text("允許安裝未知應用", color = DeskColors.WarnAmber)
                     }
                 }
                 if (updateUi.downloadedApk != null) {
@@ -1152,45 +927,149 @@ private fun UpdateSettingsSection(
                         onClick = onRetryInstall,
                         colors = ButtonDefaults.buttonColors(containerColor = DeskColors.SafeGreen)
                     ) {
-                        Text("立即安装已下载的 APK", color = Color(0xFF041A07), fontWeight = FontWeight.SemiBold)
+                        Text("立即安裝 APK", color = Color(0xFF041A07), fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
         }
-
         if (!updateUi.statusMessage.isNullOrBlank()) {
-            Spacer(modifier = Modifier.height(10.dp))
-            Text(
-                text = updateUi.statusMessage,
-                fontSize = 13.sp,
-                color = DeskColors.AccentBlue,
-                lineHeight = 18.sp
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(text = updateUi.statusMessage, fontSize = 12.sp, color = DeskColors.AccentBlue)
+        }
+    }
+
+    // 2. Battery Health & Overheat Protection + System Limit Shortcut
+    SettingsCard(title = "電池健康、過熱保護與系統 80% 上限") {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            MetricBox("電量", if (battery.levelPercent >= 0) "${battery.levelPercent}%" else "--", DeskColors.AccentBlue)
+            MetricBox("狀態", battery.pluggedType.label, if (battery.isCharging) DeskColors.SafeGreen else DeskColors.TextSecondary)
+            MetricBox(
+                "溫度",
+                if (battery.temperatureCelsius > 0f) "${"%.1f".format(battery.temperatureCelsius)}°C" else "--",
+                if (battery.temperatureCelsius >= settings.maxSafeTempCelsius) DeskColors.DangerRed else DeskColors.AccentTeal
             )
         }
+        Spacer(modifier = Modifier.height(10.dp))
+        ToggleRow(
+            "電池過熱自動降亮度並休眠保護",
+            "超過 ${"%.0f".format(settings.maxSafeTempCelsius)}°C 自動降溫休眠，防止舊電池膨脹",
+            settings.thermalAutoSleep
+        ) { v ->
+            onUpdateSettings { it.copy(thermalDimProtection = v, thermalAutoSleep = v) }
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Button(
+            onClick = onOpenSystemBatterySettings,
+            colors = ButtonDefaults.buttonColors(containerColor = DeskColors.AccentTeal)
+        ) {
+            Icon(Icons.Rounded.Thermostat, contentDescription = null, tint = Color(0xFF041C1A), modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("跳轉系統內建 80% 充電保護設定", color = Color(0xFF041C1A), fontWeight = FontWeight.SemiBold)
+        }
+    }
 
-        updateUi.release?.let { rel ->
-            Spacer(modifier = Modifier.height(12.dp))
+    // 3. Smart Plug Webhook Anti-Overcharge
+    SettingsCard(title = "智能插座防過充連動（80% 斷電 / 40% 復充）") {
+        ToggleRow(
+            "啟用智能插座自動斷電/復充",
+            "充到上限自動斷電，掉到下限自動通電",
+            settings.batteryGuardEnabled
+        ) { v -> onUpdateSettings { it.copy(batteryGuardEnabled = v) } }
+        ToggleRow(
+            "背景常駐電池守護服務",
+            "切出 App 時仍持續監控電量與插座",
+            settings.backgroundGuardServiceEnabled
+        ) { v -> onToggleBgService(v) }
+
+        SliderRow(
+            title = "停止充電上限",
+            valueText = "${settings.chargeStopPercent}%",
+            value = settings.chargeStopPercent.toFloat(),
+            range = 60f..95f,
+            onValueChange = { v ->
+                val stop = v.roundToInt()
+                onUpdateSettings { it.copy(chargeStopPercent = stop, chargeResumePercent = minOf(it.chargeResumePercent, stop - 10)) }
+            }
+        )
+        SliderRow(
+            title = "恢復充電下限",
+            valueText = "${settings.chargeResumePercent}%",
+            value = settings.chargeResumePercent.toFloat(),
+            range = 20f..75f,
+            onValueChange = { v ->
+                val resume = v.roundToInt().coerceAtMost(settings.chargeStopPercent - 10)
+                onUpdateSettings { it.copy(chargeResumePercent = resume) }
+            }
+        )
+        ChipSelectorRow(
+            label = "快速模板",
+            options = listOf(
+                SmartPlugPreset.HOME_ASSISTANT to "Home Assistant",
+                SmartPlugPreset.IFTTT to "IFTTT",
+                SmartPlugPreset.SHELLY to "Shelly",
+                SmartPlugPreset.CUSTOM to "自訂"
+            ),
+            selected = settings.smartPlugPreset,
+            onSelect = onApplyPlugPreset
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        DeskTextField(
+            label = "斷電 Webhook URL",
+            value = settings.webhookOffUrl,
+            placeholder = "http://192.168.1.100:8123/api/services/switch/turn_off",
+            onValueChange = { v -> onUpdateSettings { it.copy(webhookOffUrl = v) } }
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        DeskTextField(
+            label = "通電 Webhook URL",
+            value = settings.webhookOnUrl,
+            placeholder = "http://192.168.1.100:8123/api/services/switch/turn_on",
+            onValueChange = { v -> onUpdateSettings { it.copy(webhookOnUrl = v) } }
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        DeskTextField(
+            label = "Headers（可留空）",
+            value = settings.webhookOffHeaders,
+            placeholder = "Authorization: Bearer YOUR_TOKEN",
+            onValueChange = { v -> onUpdateSettings { it.copy(webhookOffHeaders = v, webhookOnHeaders = v) } }
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(
+                onClick = onTestPlugOff,
+                colors = ButtonDefaults.buttonColors(containerColor = DeskColors.WarnAmber)
+            ) {
+                Icon(Icons.Rounded.PowerSettingsNew, contentDescription = null, tint = Color(0xFF1F1200), modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(5.dp))
+                Text("測試斷電", color = Color(0xFF1F1200), fontWeight = FontWeight.SemiBold)
+            }
+            Button(
+                onClick = onTestPlugOn,
+                colors = ButtonDefaults.buttonColors(containerColor = DeskColors.SafeGreen)
+            ) {
+                Icon(Icons.Rounded.Bolt, contentDescription = null, tint = Color(0xFF041A07), modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(5.dp))
+                Text("測試通電", color = Color(0xFF041A07), fontWeight = FontWeight.SemiBold)
+            }
+        }
+        if (webhookLogs.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(10.dp))
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
                     .background(Color(0xFF090D16))
-                    .padding(12.dp)
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                val sizeMb = if (rel.apkSizeBytes > 0) " · ${"%.1f".format(rel.apkSizeBytes / (1024f * 1024f))} MB" else ""
-                Text(
-                    text = "最新版本：${rel.title} (${rel.tagName})$sizeMb",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = DeskColors.TextPrimary
-                )
-                if (rel.releaseNotes.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(6.dp))
+                webhookLogs.take(5).forEach { log ->
                     Text(
-                        text = rel.releaseNotes.take(400),
-                        fontSize = 12.sp,
-                        color = DeskColors.TextSecondary,
-                        lineHeight = 17.sp
+                        text = "[${log.timestamp}] ${if (log.success) "✅" else "❌"} ${log.action} → ${log.detail}",
+                        fontSize = 11.sp,
+                        color = if (log.success) DeskColors.SafeGreen else DeskColors.DangerRed
                     )
                 }
             }
@@ -1288,8 +1167,10 @@ private fun <T> ChipSelectorRow(
     onSelect: (T) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
-        Text(text = label, fontSize = 13.sp, color = DeskColors.TextSecondary)
-        Spacer(modifier = Modifier.height(6.dp))
+        if (label.isNotBlank()) {
+            Text(text = label, fontSize = 13.sp, color = DeskColors.TextSecondary)
+            Spacer(modifier = Modifier.height(6.dp))
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1356,7 +1237,7 @@ private fun MetricBox(label: String, value: String, valueColor: Color) {
         modifier = Modifier
             .clip(RoundedCornerShape(12.dp))
             .background(Color(0xFF0B101A))
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(text = label, fontSize = 11.sp, color = DeskColors.TextSecondary)

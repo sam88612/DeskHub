@@ -266,8 +266,10 @@ fun DeskClockDisplay(
 }
 
 /**
- * Image 1 style: Apple StandBy "Float / Bubble" clock — giant chunky overlapping two-tone digits
- * with floating 3D glossy spherical colon dots and bottom-right next alarm badge.
+ * Image 1 style: Authentic Apple StandBy "Float / Bubble" clock — drawn on Canvas with
+ * thick rounded strokes (Join.ROUND / Cap.ROUND) so every digit has soft bubbly corners,
+ * playful slight tilt, overlapping two-tone translucency, 3D glossy spherical colon dots,
+ * and bottom-right next system alarm badge.
  */
 @Composable
 private fun StandByBubbleClock(
@@ -281,115 +283,118 @@ private fun StandByBubbleClock(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 8.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center
     ) {
-        val totalDigits = hour.length + minute.length
-        val widthFactor = if (totalDigits <= 3) 0.42f else 0.31f
-        val digitSp = min(maxWidth.value * widthFactor, maxHeight.value * 0.78f).coerceIn(64f, 250f).sp
-        val dotSize = (digitSp.value * 0.21f).coerceIn(14f, 44f).dp
-        val dotGap = (digitSp.value * 0.22f).coerceIn(14f, 48f).dp
-
         val m1 = minute.firstOrNull()?.toString().orEmpty()
         val m2 = minute.getOrNull(1)?.toString().orEmpty()
+        val hChars = hour.toCharArray().map { it.toString() }
 
-        Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.Center
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
-            ) {
-                // Hour digits (bright primary bubble tone)
-                Text(
-                    text = hour,
-                    style = TextStyle(
-                        color = palette.bubbleLight,
-                        fontSize = digitSp,
-                        fontWeight = FontWeight.Black,
-                        fontFamily = FontFamily.SansSerif,
-                        letterSpacing = (-digitSp.value * 0.06f).sp,
-                        fontFeatureSettings = "tnum"
-                    ),
-                    maxLines = 1,
-                    softWrap = false
-                )
+        Box(modifier = Modifier.fillMaxSize()) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                val digitCount = hChars.size + 2 // 3 digits (e.g. 9 4 3) or 4 digits (e.g. 2 2 4 3)
+                val fontSizePx = min(
+                    w / (digitCount * 0.68f),
+                    h * 0.90f
+                ).coerceIn(90f, h * 0.95f)
 
-                // Minute 1st digit (deeper translucent overlapping tone)
-                Text(
-                    text = m1,
-                    style = TextStyle(
-                        color = palette.bubbleDark,
-                        fontSize = digitSp,
-                        fontWeight = FontWeight.Black,
-                        fontFamily = FontFamily.SansSerif,
-                        fontFeatureSettings = "tnum"
-                    ),
-                    modifier = Modifier.offset(x = (-digitSp.value * 0.02f).dp),
-                    maxLines = 1,
-                    softWrap = false
-                )
+                val roundStrokePx = fontSizePx * 0.085f
+                val baseTypeface = Typeface.create("sans-serif", Typeface.BOLD)
 
-                // Minute 2nd digit (bright overlapping tone)
-                Text(
-                    text = m2,
-                    style = TextStyle(
-                        color = palette.bubbleLight.copy(alpha = 0.92f),
-                        fontSize = digitSp,
-                        fontWeight = FontWeight.Black,
-                        fontFamily = FontFamily.SansSerif,
-                        fontFeatureSettings = "tnum"
-                    ),
-                    modifier = Modifier.offset(x = (-digitSp.value * 0.08f).dp),
-                    maxLines = 1,
-                    softWrap = false
-                )
+                fun makeBubblePaint(colorInt: Int): Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = colorInt
+                    textSize = fontSizePx
+                    typeface = baseTypeface
+                    textAlign = Paint.Align.CENTER
+                    style = Paint.Style.FILL_AND_STROKE
+                    strokeWidth = roundStrokePx
+                    strokeJoin = Paint.Join.ROUND
+                    strokeCap = Paint.Cap.ROUND
+                }
+
+                val lightColor = palette.bubbleLight.toArgb()
+                val darkColor = palette.bubbleDark.toArgb()
+                val overlapColor = palette.bubbleLight.copy(alpha = 0.84f).toArgb()
+
+                val pLight = makeBubblePaint(lightColor)
+                val pDark = makeBubblePaint(darkColor)
+                val pOverlap = makeBubblePaint(overlapColor)
+
+                val fm = pLight.fontMetrics
+                val baselineY = h / 2f - (fm.ascent + fm.descent) / 2f
+                val stepX = fontSizePx * 0.56f
+                val totalSpan = stepX * (digitCount - 1)
+                val startX = w / 2f - totalSpan / 2f
+
+                // Build ordered digit specs: (char, paint, slightTiltDeg, yShift)
+                data class BubbleDigit(val ch: String, val paint: Paint, val tilt: Float, val yShift: Float)
+
+                val digits = mutableListOf<BubbleDigit>()
+                if (hChars.size == 1) {
+                    digits += BubbleDigit(hChars[0], pLight, -3.5f, 0f)
+                    digits += BubbleDigit(m1, pDark, 2.5f, fontSizePx * 0.015f)
+                    digits += BubbleDigit(m2, pOverlap, -2.0f, 0f)
+                } else {
+                    digits += BubbleDigit(hChars[0], pLight, -3.0f, 0f)
+                    digits += BubbleDigit(hChars[1], pLight, 2.0f, fontSizePx * 0.01f)
+                    digits += BubbleDigit(m1, pDark, -2.0f, fontSizePx * 0.015f)
+                    digits += BubbleDigit(m2, pOverlap, 2.5f, 0f)
+                }
+
+                drawIntoCanvas { canvas ->
+                    val nc = canvas.nativeCanvas
+                    digits.forEachIndexed { idx, d ->
+                        val cx = startX + idx * stepX
+                        val cy = baselineY + d.yShift
+                        nc.save()
+                        nc.rotate(d.tilt, cx, h / 2f)
+                        nc.drawText(d.ch, cx, cy, d.paint)
+                        nc.restore()
+                    }
+                }
+
+                // Floating 3D glossy spherical colon dots right between hour and minute
+                val colonX = startX + (hChars.size - 0.52f) * stepX
+                val sphereR = (fontSizePx * 0.115f).coerceIn(10f, 52f)
+                val dotOffsetY = fontSizePx * 0.19f
+                val sphereColors = if (isNightRed) {
+                    listOf(Color(0xFFFF8A80), Color(0xFFD32F2F), Color(0xFF7B1010))
+                } else {
+                    listOf(Color(0xFFFFFFFF), Color(0xFFDCE2EB), Color(0xFFA2AEBF))
+                }
+
+                listOf(h / 2f - dotOffsetY, h / 2f + dotOffsetY).forEach { dotY ->
+                    // Soft subtle shadow behind sphere
+                    drawCircle(
+                        color = Color.Black.copy(alpha = 0.25f),
+                        radius = sphereR * 1.06f,
+                        center = Offset(colonX + sphereR * 0.08f, dotY + sphereR * 0.12f)
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = sphereColors,
+                            center = Offset(colonX - sphereR * 0.30f, dotY - sphereR * 0.32f),
+                            radius = sphereR * 1.55f
+                        ),
+                        radius = sphereR,
+                        center = Offset(colonX, dotY)
+                    )
+                }
             }
 
-            // Floating glossy 3D spherical colon dots overlapping between hour & minute
-            val colonShiftX = if (hour.length == 1) (-digitSp.value * 0.24f).dp else (-digitSp.value * 0.03f).dp
-            Column(
-                modifier = Modifier.offset(x = colonShiftX),
-                verticalArrangement = Arrangement.spacedBy(dotGap),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                GlossySphereDot(size = dotSize, isNightRed = isNightRed)
-                GlossySphereDot(size = dotSize, isNightRed = isNightRed)
-            }
-
-            // Next system alarm badge at bottom right (like Image 1: "⏰ 上午6:50")
+            // Bottom-right Next System Alarm Badge ("⏰ 上午6:50")
             if (!nextAlarm.isNullOrBlank()) {
                 NextAlarmBadge(
                     alarmText = nextAlarm,
                     isNightRed = isNightRed,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(end = 18.dp, bottom = 8.dp)
+                        .padding(end = 22.dp, bottom = 10.dp)
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun GlossySphereDot(size: Dp, isNightRed: Boolean) {
-    Canvas(modifier = Modifier.size(size)) {
-        val r = this.size.minDimension / 2f
-        val highlightCenter = Offset(r * 0.65f, r * 0.62f)
-        val colors = if (isNightRed) {
-            listOf(Color(0xFFFF7A70), Color(0xFFD32F2F), Color(0xFF7F1010))
-        } else {
-            listOf(Color(0xFFFFFFFF), Color(0xFFD8DEE8), Color(0xFFA7B2C2))
-        }
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = colors,
-                center = highlightCenter,
-                radius = r * 1.35f
-            ),
-            radius = r
-        )
     }
 }
 
