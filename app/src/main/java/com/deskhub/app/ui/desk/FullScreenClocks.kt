@@ -832,15 +832,34 @@ private fun FloatBubbleStandByClock(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
-            val digitCount = hChars.size + 2
-            // Wide, plump, chubby rounded proportions matching Apple StandBy Float ("15:06")
-            val scaleX = 1.14f
+            if (w <= 0f || h <= 0f) return@Canvas
+
+            val scaleX = 1.06f
             val scaleY = 1.0f
-            val fontSizePx = min(
-                w / (digitCount * 0.56f),
-                h * 0.96f
-            ).coerceIn(72f, h * 0.96f)
-            val roundStrokePx = fontSizePx * 0.13f
+
+            // Compute exact normalized layout at refFont = 100f so digits NEVER clip on any screen
+            val refFont = 100f
+            val refGlyphW = refFont * 0.64f * scaleX
+            val refGlyphH = refFont * 0.84f * scaleY
+            // Gentle overlap (~15%) ONLY within hour pair or minute pair; clean separation across colon!
+            val refIntraStep = refGlyphW * 0.85f
+            val refColonStep = refGlyphW * 1.10f
+
+            val refCenters = if (hChars.size == 1) {
+                listOf(0f, refColonStep, refColonStep + refIntraStep)
+            } else {
+                listOf(0f, refIntraStep, refIntraStep + refColonStep, refIntraStep + refColonStep + refIntraStep)
+            }
+            val refTotalW = refCenters.last() + refGlyphW
+            val scale = min((w * 0.86f) / refTotalW, (h * 0.78f) / refGlyphH)
+
+            val fontSizePx = refFont * scale
+            val glyphW = refGlyphW * scale
+            val centers = refCenters.map { it * scale }
+            val totalW = centers.last() + glyphW
+            val startX = (w - totalW) / 2f + glyphW / 2f
+
+            val roundStrokePx = fontSizePx * 0.125f
             val baseTypeface = Typeface.create("sans-serif", Typeface.BOLD)
 
             fun makeOpaqueBubblePaint(colorInt: Int): Paint =
@@ -858,22 +877,17 @@ private fun FloatBubbleStandByClock(
             val pDark = makeOpaqueBubblePaint(palette.bubbleDark.toArgb())
             val pLight = makeOpaqueBubblePaint(palette.bubbleLight.toArgb())
 
-            // Per-digit layer paints: flatten each FILL_AND_STROKE digit at 100% alpha first,
-            // then composite cleanly onto the canvas so there is ZERO double-blended stroke halo!
+            // Per-digit offscreen layer paints: flatten FILL_AND_STROKE at 100% alpha first (zero halo!)
             val darkLayerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                alpha = 224
+                alpha = 230
             }
             val lightLayerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                alpha = 224
+                alpha = 230
                 xfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
             }
 
             val fm = pDark.fontMetrics
             val baselineY = h / 2f - (fm.ascent + fm.descent) / 2f
-            // Tighter stepX with wider scaleX produces generous, authentic Apple Float overlap (~25%)
-            val stepX = fontSizePx * 0.49f
-            val totalSpan = stepX * (digitCount - 1)
-            val startX = w / 2f - totalSpan / 2f
 
             data class BubbleDigit(
                 val ch: String,
@@ -885,21 +899,21 @@ private fun FloatBubbleStandByClock(
 
             val digits = mutableListOf<BubbleDigit>()
             if (hChars.size == 1) {
-                digits += BubbleDigit(hChars[0], pLight, darkLayerPaint, -3.5f, 0f)
-                digits += BubbleDigit(m1, pDark, lightLayerPaint, 2.5f, fontSizePx * 0.015f)
+                digits += BubbleDigit(hChars[0], pLight, darkLayerPaint, -3.0f, 0f)
+                digits += BubbleDigit(m1, pDark, darkLayerPaint, 2.2f, fontSizePx * 0.012f)
                 digits += BubbleDigit(m2, pLight, lightLayerPaint, -2.0f, 0f)
             } else {
-                digits += BubbleDigit(hChars[0], pDark, darkLayerPaint, -3.5f, 0f)
-                digits += BubbleDigit(hChars[1], pLight, lightLayerPaint, 2.0f, fontSizePx * 0.012f)
-                digits += BubbleDigit(m1, pDark, darkLayerPaint, -2.0f, fontSizePx * 0.015f)
-                digits += BubbleDigit(m2, pLight, lightLayerPaint, 2.5f, 0f)
+                digits += BubbleDigit(hChars[0], pDark, darkLayerPaint, -3.0f, 0f)
+                digits += BubbleDigit(hChars[1], pLight, lightLayerPaint, 2.0f, fontSizePx * 0.010f)
+                digits += BubbleDigit(m1, pDark, darkLayerPaint, -2.0f, fontSizePx * 0.012f)
+                digits += BubbleDigit(m2, pLight, lightLayerPaint, 2.2f, 0f)
             }
 
             drawIntoCanvas { canvas ->
                 val nc = canvas.nativeCanvas
                 val masterLayer = nc.saveLayer(0f, 0f, w, h, null)
                 digits.forEachIndexed { idx, d ->
-                    val cx = startX + idx * stepX
+                    val cx = startX + centers[idx]
                     val cy = baselineY + d.yShift
                     val digitLayer = nc.saveLayer(0f, 0f, w, h, d.layerPaint)
                     nc.save()
@@ -912,20 +926,22 @@ private fun FloatBubbleStandByClock(
                 nc.restoreToCount(masterLayer)
             }
 
-            // Subtle, softer translucent matte-gray colon dots (matching iPhone StandBy Float "15:06")
-            val colonX = startX + (hChars.size - 0.50f) * stepX
-            val sphereR = (fontSizePx * 0.125f).coerceIn(10f, 44f)
-            val dotOffsetY = fontSizePx * 0.21f
+            // Well-proportioned soft translucent colon spheres cleanly separating Hour & Minute (exact 9:43 ratio!)
+            val hourLastX = startX + centers[hChars.size - 1]
+            val minFirstX = startX + centers[hChars.size]
+            val colonX = (hourLastX + minFirstX) / 2f
+            val sphereR = fontSizePx * 0.118f
+            val dotOffsetY = fontSizePx * 0.195f
             val sphereColors = if (isNightRed) {
-                listOf(Color(0x99FF8A80), Color(0x80B71C1C))
+                listOf(Color(0xCCFF8A80), Color(0xB0C62828))
             } else {
-                listOf(Color(0x9EB4BEC7), Color(0x8589939E))
+                listOf(Color(0xD6E4E9EF), Color(0xB8AEB7C2))
             }
             listOf(h / 2f - dotOffsetY, h / 2f + dotOffsetY).forEach { dotY ->
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = sphereColors,
-                        center = Offset(colonX - sphereR * 0.22f, dotY - sphereR * 0.22f),
+                        center = Offset(colonX - sphereR * 0.24f, dotY - sphereR * 0.24f),
                         radius = sphereR * 1.45f
                     ),
                     radius = sphereR,
