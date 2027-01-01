@@ -82,7 +82,7 @@ fun SplitClockView(
     val nextAlarm = if (showNextAlarm) rememberNextSystemAlarmText() else null
     val palette = remember(theme, isNightRedActive) { paletteFor(theme, isNightRedActive) }
 
-    val hourBubble = if (use24Hour) "%02d".format(now.hour) else {
+    val hourNoZero = if (use24Hour) "%d".format(now.hour) else {
         val h12 = now.hour % 12
         "%d".format(if (h12 == 0) 12 else h12)
     }
@@ -96,7 +96,7 @@ fun SplitClockView(
 
     when (style) {
         SplitClockStyle.FLOAT_BUBBLE -> FloatBubbleStandByClock(
-            hour = hourBubble,
+            hour = hourNoZero,
             minute = minStr,
             nextAlarm = nextAlarm,
             palette = palette,
@@ -114,9 +114,8 @@ fun SplitClockView(
             modifier = modifier
         )
         SplitClockStyle.DIGITAL_TALL -> CompactDigitalTallClock(
-            hour = hourBubble,
+            hour = hourNoZero,
             minute = minStr,
-            dateStr = dateStr,
             palette = palette,
             isNightRed = isNightRedActive,
             modifier = modifier
@@ -148,7 +147,6 @@ private fun rememberBarlowCondensedTypeface(): Typeface {
 private fun CompactDigitalTallClock(
     hour: String,
     minute: String,
-    dateStr: String,
     palette: StandByPalette,
     isNightRed: Boolean,
     modifier: Modifier = Modifier
@@ -156,33 +154,20 @@ private fun CompactDigitalTallClock(
     val digitColor = if (isNightRed) Color(0xFFFF453A) else palette.bubbleLight
     val barlowTypeface = rememberBarlowCondensedTypeface()
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(Color.Black)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center
     ) {
-        Canvas(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxSize()
-        ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
             drawBarlowCondensedTime(
                 timeText = "$hour:$minute",
                 color = digitColor,
                 typeface = barlowTypeface
             )
         }
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = dateStr,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-            color = palette.secondaryText,
-            maxLines = 1
-        )
     }
 }
 
@@ -207,7 +192,7 @@ fun FullScreenStandByClock(
     val nextAlarm = if (showNextAlarm) rememberNextSystemAlarmText() else null
     val palette = remember(theme, isNightRedActive) { paletteFor(theme, isNightRedActive) }
 
-    val hourStr = if (use24Hour) "%02d".format(now.hour) else {
+    val hourStr = if (use24Hour) "%d".format(now.hour) else {
         val h12 = now.hour % 12
         "%d".format(if (h12 == 0) 12 else h12)
     }
@@ -848,12 +833,14 @@ private fun FloatBubbleStandByClock(
             val w = size.width
             val h = size.height
             val digitCount = hChars.size + 2
-            val stretchY = 1.24f
+            // Wide, plump, chubby rounded proportions matching Apple StandBy Float ("15:06")
+            val scaleX = 1.14f
+            val scaleY = 1.0f
             val fontSizePx = min(
                 w / (digitCount * 0.56f),
-                (h * 0.92f) / stretchY
-            ).coerceIn(68f, h * 0.88f)
-            val roundStrokePx = fontSizePx * 0.115f
+                h * 0.96f
+            ).coerceIn(72f, h * 0.96f)
+            val roundStrokePx = fontSizePx * 0.13f
             val baseTypeface = Typeface.create("sans-serif", Typeface.BOLD)
 
             fun makeOpaqueBubblePaint(colorInt: Int): Paint =
@@ -883,7 +870,8 @@ private fun FloatBubbleStandByClock(
 
             val fm = pDark.fontMetrics
             val baselineY = h / 2f - (fm.ascent + fm.descent) / 2f
-            val stepX = fontSizePx * 0.51f
+            // Tighter stepX with wider scaleX produces generous, authentic Apple Float overlap (~25%)
+            val stepX = fontSizePx * 0.49f
             val totalSpan = stepX * (digitCount - 1)
             val startX = w / 2f - totalSpan / 2f
 
@@ -915,7 +903,7 @@ private fun FloatBubbleStandByClock(
                     val cy = baselineY + d.yShift
                     val digitLayer = nc.saveLayer(0f, 0f, w, h, d.layerPaint)
                     nc.save()
-                    nc.scale(1.0f, stretchY, cx, h / 2f)
+                    nc.scale(scaleX, scaleY, cx, h / 2f)
                     nc.rotate(d.tilt, cx, h / 2f)
                     nc.drawText(d.ch, cx, cy, d.paint)
                     nc.restore()
@@ -924,14 +912,14 @@ private fun FloatBubbleStandByClock(
                 nc.restoreToCount(masterLayer)
             }
 
-            // Soft translucent matte-glass colon dots (matching iPhone StandBy Float "15:06")
+            // Subtle, softer translucent matte-gray colon dots (matching iPhone StandBy Float "15:06")
             val colonX = startX + (hChars.size - 0.50f) * stepX
-            val sphereR = (fontSizePx * 0.130f).coerceIn(10f, 48f)
-            val dotOffsetY = fontSizePx * 0.24f
+            val sphereR = (fontSizePx * 0.125f).coerceIn(10f, 44f)
+            val dotOffsetY = fontSizePx * 0.21f
             val sphereColors = if (isNightRed) {
-                listOf(Color(0xCCFF8A80), Color(0xB8C62828))
+                listOf(Color(0x99FF8A80), Color(0x80B71C1C))
             } else {
-                listOf(Color(0xD8D4DCE3), Color(0xC2AEB8C2))
+                listOf(Color(0x9EB4BEC7), Color(0x8589939E))
             }
             listOf(h / 2f - dotOffsetY, h / 2f + dotOffsetY).forEach { dotY ->
                 drawCircle(
@@ -959,9 +947,10 @@ private fun FloatBubbleStandByClock(
 }
 
 /**
- * Renders tall condensed bold digital time using the bundled BarlowCondensed-Bold typeface,
- * optically fitted to the Canvas bounds so it matches Apple StandBy's "1:34" clock cleanly
- * with crisp proportions and zero missing corners at any screen density.
+ * Renders tall condensed bold digital time matching Apple StandBy's "1:34" clock:
+ * - Bundled BarlowCondensed-Bold stretched vertically (~1.48x) to match Apple SF Pro Compressed tall ratio
+ * - Custom micro-rounded angled-beak '1' matching iPhone's exact '1' silhouette
+ * - Perfectly vertically centered circular colon dots
  */
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawBarlowCondensedTime(
     timeText: String,
@@ -971,38 +960,116 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawBarlowCondensed
     if (timeText.isEmpty() || size.width <= 0f || size.height <= 0f) return
 
     val refSize = 200f
-    val stretchY = 1.08f
+    val stretchY = 1.48f
+    val colorInt = color.toArgb()
+
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        this.color = color.toArgb()
+        this.color = colorInt
         this.typeface = typeface
         this.textSize = refSize
         this.textAlign = Paint.Align.LEFT
-        this.letterSpacing = -0.02f
     }
 
-    val bounds = Rect()
-    paint.getTextBounds(timeText, 0, timeText.length, bounds)
-    val refW = bounds.width().coerceAtLeast(1).toFloat()
-    val refH = bounds.height().coerceAtLeast(1).toFloat() * stretchY
+    // Measure reference cap height using "0"
+    val zeroBounds = Rect()
+    paint.getTextBounds("0", 0, 1, zeroBounds)
+    val refCapH = zeroBounds.height().coerceAtLeast(1).toFloat()
+    val refStretchedH = refCapH * stretchY
+    val refStemW = refStretchedH * 0.148f
+    val refGap = refStretchedH * 0.042f
 
-    val scaleW = (size.width * 0.96f) / refW
-    val scaleH = (size.height * 0.92f) / refH
+    fun refCharWidth(ch: Char): Float = when (ch) {
+        ':' -> refStemW * 1.45f
+        '1' -> refStemW * 1.72f
+        else -> {
+            val b = Rect()
+            paint.getTextBounds(ch.toString(), 0, 1, b)
+            b.width().coerceAtLeast(1).toFloat()
+        }
+    }
+
+    val chars = timeText.toCharArray()
+    val totalRefW = chars.sumOf { refCharWidth(it).toDouble() }.toFloat() + refGap * (chars.size - 1)
+
+    val scaleW = (size.width * 0.96f) / totalRefW.coerceAtLeast(1f)
+    val scaleH = (size.height * 0.92f) / refStretchedH.coerceAtLeast(1f)
     val scale = min(scaleW, scaleH)
 
     paint.textSize = refSize * scale
-    paint.getTextBounds(timeText, 0, timeText.length, bounds)
+    paint.getTextBounds("0", 0, 1, zeroBounds)
+    val capH = zeroBounds.height().coerceAtLeast(1).toFloat()
+    val finalH = capH * stretchY
+    val stemW = finalH * 0.148f
+    val gap = finalH * 0.042f
 
-    val cx = size.width / 2f
+    fun finalCharWidth(ch: Char): Float = when (ch) {
+        ':' -> stemW * 1.45f
+        '1' -> stemW * 1.72f
+        else -> {
+            val b = Rect()
+            paint.getTextBounds(ch.toString(), 0, 1, b)
+            b.width().coerceAtLeast(1).toFloat()
+        }
+    }
+
+    val totalW = chars.sumOf { finalCharWidth(it).toDouble() }.toFloat() + gap * (chars.size - 1)
+    var cursorX = (size.width - totalW) / 2f
+    val topY = (size.height - finalH) / 2f
     val cy = size.height / 2f
-    val drawX = cx - bounds.exactCenterX()
-    val drawY = cy - bounds.exactCenterY()
+
+    val onePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        this.color = colorInt
+        this.style = Paint.Style.FILL
+        this.pathEffect = android.graphics.CornerPathEffect((stemW * 0.13f).coerceAtLeast(1f))
+    }
 
     drawIntoCanvas { canvas ->
         val nc = canvas.nativeCanvas
-        nc.save()
-        nc.scale(1.0f, stretchY, cx, cy)
-        nc.drawText(timeText, drawX, drawY, paint)
-        nc.restore()
+        val b = Rect()
+        chars.forEach { ch ->
+            val cw = finalCharWidth(ch)
+            when (ch) {
+                ':' -> {
+                    // Perfectly vertically centered circular colon dots (matching iPhone "1:34")
+                    val dotCx = cursorX + cw / 2f
+                    val dotR = stemW * 0.52f
+                    val dotOffset = finalH * 0.175f
+                    nc.drawCircle(dotCx, cy - dotOffset, dotR, onePaint)
+                    nc.drawCircle(dotCx, cy + dotOffset, dotR, onePaint)
+                }
+                '1' -> {
+                    // Custom Apple SF Pro Compressed '1' with diagonal top-left beak & subtle rounded corners
+                    val beakW = cw - stemW
+                    val stemL = cursorX + beakW
+                    val stemR = cursorX + cw
+                    val beakMidY = topY + finalH * 0.145f
+                    val beakBotY = topY + finalH * 0.255f
+                    val onePath = android.graphics.Path().apply {
+                        moveTo(stemL + stemW * 0.16f, topY)
+                        lineTo(stemR, topY)
+                        lineTo(stemR, topY + finalH)
+                        lineTo(stemL, topY + finalH)
+                        lineTo(stemL, beakBotY - stemW * 0.30f)
+                        lineTo(cursorX, beakBotY)
+                        lineTo(cursorX, beakMidY)
+                        close()
+                    }
+                    nc.drawPath(onePath, onePaint)
+                }
+                else -> {
+                    val s = ch.toString()
+                    paint.getTextBounds(s, 0, 1, b)
+                    val charCx = cursorX + cw / 2f
+                    val drawX = charCx - b.exactCenterX()
+                    val drawY = cy - zeroBounds.exactCenterY()
+                    nc.save()
+                    nc.scale(1.0f, stretchY, charCx, cy)
+                    nc.drawText(s, drawX, drawY, paint)
+                    nc.restore()
+                }
+            }
+            cursorX += cw + gap
+        }
     }
 }
 
