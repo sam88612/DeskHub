@@ -9,9 +9,18 @@ enum class DisplayMode {
 }
 
 enum class ClockStyle {
-    MINIMAL,
+    STANDBY_FLOAT,
+    STANDBY_ANALOG,
     FLIP,
-    AMBIENT
+    MINIMAL
+}
+
+enum class ClockTheme(val label: String) {
+    CLASSIC_WHITE("经典白"),
+    WARM_AMBER("暖阳橘金"),
+    OCEAN_BLUE("冰川蓝"),
+    NEON_ROSE("霓虹紫粉"),
+    NIGHT_RED("护眼暗红")
 }
 
 enum class DarkSleepMode {
@@ -37,8 +46,10 @@ enum class SmartPlugPreset {
 @Serializable
 data class DeskHubSettings(
     // Display & Keep Screen On
-    val displayMode: DisplayMode = DisplayMode.SPLIT,
-    val clockStyle: ClockStyle = ClockStyle.FLIP,
+    val displayMode: DisplayMode = DisplayMode.CLOCK,
+    val clockStyle: ClockStyle = ClockStyle.STANDBY_FLOAT,
+    val clockTheme: ClockTheme = ClockTheme.WARM_AMBER,
+    val nightRedModeInDimLight: Boolean = true,
     val use24HourFormat: Boolean = true,
     val showSeconds: Boolean = false,
     val keepScreenOnInLandscape: Boolean = true,

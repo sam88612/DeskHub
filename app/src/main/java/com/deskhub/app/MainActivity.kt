@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -106,6 +107,22 @@ class MainActivity : ComponentActivity() {
                 val updateUi by viewModel.updateUi.collectAsState()
 
                 var showSettings by remember { mutableStateOf(false) }
+
+                BackHandler(enabled = showSettings) {
+                    showSettings = false
+                }
+
+                BackHandler(enabled = !showSettings && geminiUi.visible) {
+                    viewModel.closeGeminiOverlay()
+                }
+
+                LaunchedEffect(showSettings) {
+                    if (showSettings) {
+                        showSystemBars()
+                    } else {
+                        enableImmersiveFullscreen()
+                    }
+                }
 
                 LaunchedEffect(Unit) {
                     if (settings.autoCheckUpdateOnLaunch) {
@@ -296,5 +313,11 @@ class MainActivity : ComponentActivity() {
         controller.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller.hide(WindowInsetsCompat.Type.systemBars())
+    }
+
+    private fun showSystemBars() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        controller.show(WindowInsetsCompat.Type.systemBars())
     }
 }

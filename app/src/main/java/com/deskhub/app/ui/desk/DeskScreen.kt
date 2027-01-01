@@ -1,11 +1,13 @@
 package com.deskhub.app.ui.desk
 
+import android.content.res.Configuration
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,8 +20,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -45,6 +49,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -86,7 +91,10 @@ fun DeskScreen(
     var showControls by remember { mutableStateOf(true) }
     var burnInStep by remember { mutableIntStateOf(0) }
 
-    // Auto-hide controls after 6 seconds for a clean desk-clock experience
+    val config = LocalConfiguration.current
+    val isLandscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+    // Auto-hide controls after 6 seconds for a clean StandBy experience
     LaunchedEffect(showControls) {
         if (showControls) {
             delay(6000L)
@@ -102,8 +110,13 @@ fun DeskScreen(
         }
     }
 
-    val shiftOffsets = listOf(0 to 0, 4 to 2, 6 to -2, 2 to -5, -4 to -3, -6 to 2, -3 to 5, 3 to 4)
+    val shiftOffsets = listOf(0 to 0, 3 to 2, 5 to -2, 2 to -4, -3 to -2, -5 to 2, -2 to 4, 2 to 3)
     val (shiftX, shiftY) = if (settings.oledBurnInProtection) shiftOffsets[burnInStep] else 0 to 0
+
+    // StandBy Night Red Mode automatically activates in dim rooms (lux <= 15) before full sleep
+    val isNightRedActive = settings.nightRedModeInDimLight &&
+        light.hasSensor &&
+        light.lux in 0f..15f
 
     val showBlackoutOverlay =
         (darkRoom.isDarkSleeping && settings.sleepMode == DarkSleepMode.OLED_BLACKOUT) ||
@@ -130,10 +143,13 @@ fun DeskScreen(
                 DisplayMode.CLOCK -> {
                     DeskClockDisplay(
                         style = settings.clockStyle,
+                        theme = settings.clockTheme,
+                        isNightRedActive = isNightRedActive,
                         use24Hour = settings.use24HourFormat,
                         showSeconds = settings.showSeconds,
                         battery = battery,
-                        light = light
+                        light = light,
+                        modifier = Modifier.safeDrawingPadding()
                     )
                 }
                 DisplayMode.PHOTO_FRAME -> {
@@ -145,88 +161,132 @@ fun DeskScreen(
                     )
                 }
                 DisplayMode.SPLIT -> {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        Box(
+                    if (isLandscape) {
+                        // Landscape: Apple StandBy 2-widget horizontal layout
+                        Row(
                             modifier = Modifier
-                                .weight(1.08f)
-                                .fillMaxHeight()
-                                .clip(RoundedCornerShape(24.dp))
-                                .border(1.dp, Color(0xFF1E293B), RoundedCornerShape(24.dp))
+                                .fillMaxSize()
+                                .safeDrawingPadding()
+                                .padding(horizontal = 18.dp, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
-                            PhotoFrameView(
-                                photos = photos,
-                                intervalSeconds = settings.slideshowIntervalSec,
-                                showCornerClock = false,
-                                use24Hour = settings.use24HourFormat
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .weight(1.05f)
+                                    .fillMaxHeight()
+                                    .clip(RoundedCornerShape(28.dp))
+                                    .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(28.dp))
+                            ) {
+                                PhotoFrameView(
+                                    photos = photos,
+                                    intervalSeconds = settings.slideshowIntervalSec,
+                                    showCornerClock = false,
+                                    use24Hour = settings.use24HourFormat
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(0.95f)
+                                    .fillMaxHeight()
+                                    .clip(RoundedCornerShape(28.dp))
+                                    .background(Color(0xFF0A0B0E))
+                                    .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(28.dp))
+                            ) {
+                                DeskClockDisplay(
+                                    style = settings.clockStyle,
+                                    theme = settings.clockTheme,
+                                    isNightRedActive = isNightRedActive,
+                                    use24Hour = settings.use24HourFormat,
+                                    showSeconds = settings.showSeconds,
+                                    battery = battery,
+                                    light = light,
+                                    compact = true
+                                )
+                            }
                         }
-                        Box(
+                    } else {
+                        // Portrait: clean stacked 2-widget vertical layout so neither widget gets squished
+                        Column(
                             modifier = Modifier
-                                .weight(0.92f)
-                                .fillMaxHeight()
-                                .clip(RoundedCornerShape(24.dp))
-                                .background(Color(0xFF0A0F18))
-                                .border(1.dp, Color(0xFF1E293B), RoundedCornerShape(24.dp))
+                                .fillMaxSize()
+                                .safeDrawingPadding()
+                                .padding(start = 16.dp, end = 16.dp, top = 48.dp, bottom = 84.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            DeskClockDisplay(
-                                style = settings.clockStyle,
-                                use24Hour = settings.use24HourFormat,
-                                showSeconds = settings.showSeconds,
-                                battery = battery,
-                                light = light,
-                                compact = true
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(28.dp))
+                                    .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(28.dp))
+                            ) {
+                                PhotoFrameView(
+                                    photos = photos,
+                                    intervalSeconds = settings.slideshowIntervalSec,
+                                    showCornerClock = false,
+                                    use24Hour = settings.use24HourFormat
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(0.92f)
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(28.dp))
+                                    .background(Color(0xFF0A0B0E))
+                                    .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(28.dp))
+                            ) {
+                                DeskClockDisplay(
+                                    style = settings.clockStyle,
+                                    theme = settings.clockTheme,
+                                    isNightRedActive = isNightRedActive,
+                                    use24Hour = settings.use24HourFormat,
+                                    showSeconds = settings.showSeconds,
+                                    battery = battery,
+                                    light = light,
+                                    compact = true
+                                )
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Top Telemetry Pill Bar (always subtle, highlights dark countdown or thermal warning)
+        // Top Telemetry Bar with proper safe-area padding & sleek iOS battery capsule
         Row(
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(top = 14.dp, end = 18.dp),
+                .safeDrawingPadding()
+                .padding(top = 10.dp, end = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (darkRoom.pendingCountdownSeconds != null) {
                 StatusPill(
-                    text = "房间变暗 · ${darkRoom.pendingCountdownSeconds}s 后息屏",
-                    bg = Color(0xCC1E293B),
-                    fg = DeskColors.AccentBlue
+                    text = "房间变暗 · ${darkRoom.pendingCountdownSeconds}s 息屏",
+                    bg = Color(0xCC1C1C1E),
+                    fg = Color(0xFFFF9F0A)
                 )
             }
             if (thermal.isOverheating || thermal.shouldDimScreen) {
                 StatusPill(
                     text = "高温保护 ${"%.1f".format(battery.temperatureCelsius)}°C",
-                    bg = Color(0xCC451A1A),
+                    bg = Color(0xCC3A1414),
                     fg = DeskColors.WarnAmber
                 )
             }
             if (voiceState == VoiceState.WAKE_STANDBY) {
                 StatusPill(
-                    text = "Gemini 语音待命",
+                    text = "Gemini 待命",
                     bg = Color(0xB3162836),
                     fg = DeskColors.AccentTeal
                 )
             }
             if (battery.levelPercent >= 0) {
-                val bolt = if (battery.isCharging) "⚡" else ""
-                val tempText = if (battery.temperatureCelsius > 0f) " ${"%.0f".format(battery.temperatureCelsius)}°C" else ""
-                StatusPill(
-                    text = "$bolt${battery.levelPercent}%$tempText",
-                    bg = Color(0x880B1220),
-                    fg = if (battery.levelPercent >= settings.chargeStopPercent && battery.isCharging) {
-                        DeskColors.SafeGreen
-                    } else {
-                        Color(0xCCFFFFFF)
-                    }
+                IosBatteryCapsule(
+                    battery = battery,
+                    chargeStopPercent = settings.chargeStopPercent,
+                    isNightRed = isNightRedActive
                 )
             }
         }
@@ -238,31 +298,34 @@ fun DeskScreen(
             exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = 16.dp)
+                .safeDrawingPadding()
+                .padding(top = 12.dp, start = 16.dp, end = 16.dp)
         ) {
             statusBanner?.let { msg ->
                 StatusPill(
                     text = msg,
-                    bg = Color(0xE0132238),
+                    bg = Color(0xE8182234),
                     fg = DeskColors.AccentBlue
                 )
             }
         }
 
-        // Auto-hiding Floating Bottom Control Dock
+        // Auto-hiding Floating Bottom Control Dock (safe-area inset + never clips settings button)
         AnimatedVisibility(
             visible = showControls && !showBlackoutOverlay && !geminiUi.visible,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 18.dp)
+                .safeDrawingPadding()
+                .padding(horizontal = 16.dp, vertical = 14.dp)
         ) {
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
-                    .background(Color(0xE00F172A))
-                    .border(1.dp, Color(0xFF283752), RoundedCornerShape(50))
+                    .background(Color(0xE614161D))
+                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(50))
+                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -270,23 +333,26 @@ fun DeskScreen(
                 DockModeButton(
                     icon = Icons.Rounded.Schedule,
                     label = "时钟",
+                    showLabel = isLandscape,
                     selected = settings.displayMode == DisplayMode.CLOCK,
                     onClick = { onSwitchMode(DisplayMode.CLOCK) }
                 )
                 DockModeButton(
                     icon = Icons.Rounded.PhotoLibrary,
                     label = "相簿",
+                    showLabel = isLandscape,
                     selected = settings.displayMode == DisplayMode.PHOTO_FRAME,
                     onClick = { onSwitchMode(DisplayMode.PHOTO_FRAME) }
                 )
                 DockModeButton(
                     icon = Icons.Rounded.Dashboard,
                     label = "双栏",
+                    showLabel = isLandscape,
                     selected = settings.displayMode == DisplayMode.SPLIT,
                     onClick = { onSwitchMode(DisplayMode.SPLIT) }
                 )
 
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(2.dp))
 
                 // Prominent Gemini Button
                 Row(
@@ -301,7 +367,7 @@ fun DeskScreen(
                             if (settings.preferSystemGeminiOnButton) onLaunchSystemGemini()
                             else onOpenGemini()
                         }
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                        .padding(horizontal = 14.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
@@ -310,16 +376,17 @@ fun DeskScreen(
                         tint = Color(0xFF06101E),
                         modifier = Modifier.size(18.dp)
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(5.dp))
                     Text(
                         text = "Gemini",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFF06101E)
+                        color = Color(0xFF06101E),
+                        maxLines = 1
                     )
                 }
 
-                Spacer(modifier = Modifier.width(4.dp))
+                Spacer(modifier = Modifier.width(2.dp))
 
                 DockIconButton(
                     icon = Icons.Rounded.Bedtime,
@@ -394,7 +461,7 @@ private fun StatusPill(text: String, bg: Color, fg: Color) {
             .background(bg)
             .padding(horizontal = 11.dp, vertical = 5.dp)
     ) {
-        Text(text = text, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = fg)
+        Text(text = text, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = fg, maxLines = 1)
     }
 }
 
@@ -402,30 +469,34 @@ private fun StatusPill(text: String, bg: Color, fg: Color) {
 private fun DockModeButton(
     icon: ImageVector,
     label: String,
+    showLabel: Boolean,
     selected: Boolean,
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(50))
-            .background(if (selected) Color(0xFF1E3A5F) else Color.Transparent)
+            .background(if (selected) Color(0xFF233754) else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = if (showLabel) 12.dp else 11.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
             imageVector = icon,
             contentDescription = label,
             tint = if (selected) DeskColors.AccentBlue else DeskColors.TextSecondary,
-            modifier = Modifier.size(18.dp)
+            modifier = Modifier.size(19.dp)
         )
-        Spacer(modifier = Modifier.width(5.dp))
-        Text(
-            text = label,
-            fontSize = 12.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (selected) DeskColors.TextPrimary else DeskColors.TextSecondary
-        )
+        if (showLabel) {
+            Spacer(modifier = Modifier.width(5.dp))
+            Text(
+                text = label,
+                fontSize = 12.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (selected) DeskColors.TextPrimary else DeskColors.TextSecondary,
+                maxLines = 1
+            )
+        }
     }
 }
 
@@ -437,9 +508,9 @@ private fun DockIconButton(
 ) {
     Box(
         modifier = Modifier
-            .size(36.dp)
+            .size(38.dp)
             .clip(CircleShape)
-            .background(Color(0xFF1A2438))
+            .background(Color(0xFF222836))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
@@ -447,7 +518,7 @@ private fun DockIconButton(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = DeskColors.TextPrimary,
-            modifier = Modifier.size(18.dp)
+            modifier = Modifier.size(19.dp)
         )
     }
 }

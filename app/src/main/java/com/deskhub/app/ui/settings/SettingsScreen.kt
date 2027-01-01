@@ -1,5 +1,6 @@
 package com.deskhub.app.ui.settings
 
+import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -54,6 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -64,6 +67,7 @@ import com.deskhub.app.UpdateUiState
 import com.deskhub.app.battery.BatteryState
 import com.deskhub.app.battery.WebhookLogEntry
 import com.deskhub.app.data.ClockStyle
+import com.deskhub.app.data.ClockTheme
 import com.deskhub.app.data.DarkSleepMode
 import com.deskhub.app.data.DeskHubSettings
 import com.deskhub.app.data.DisplayMode
@@ -115,66 +119,86 @@ fun SettingsScreen(
     onBack: () -> Unit
 ) {
     var activeTab by remember { mutableStateOf(SettingsTab.DISPLAY) }
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(DeskColors.DeepObsidian)
-            .padding(horizontal = 18.dp, vertical = 12.dp)
+            .safeDrawingPadding()
+            .padding(horizontal = 16.dp, vertical = 10.dp)
     ) {
-        // Top Header + Tab Strip
+        // Row 1: Dedicated Top Title Bar (never overlaps status bar or tabs)
         Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            IconButton(onClick = onBack) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "返回桌面",
-                    tint = DeskColors.TextPrimary
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "返回桌面",
+                        tint = DeskColors.TextPrimary
+                    )
+                }
+                Text(
+                    text = "DeskHub 设置",
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = DeskColors.TextPrimary
                 )
             }
-            Text(
-                text = "DeskHub 设置",
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
-                color = DeskColors.TextPrimary
-            )
-            Spacer(modifier = Modifier.width(18.dp))
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(DeskColors.SurfaceCard)
+                    .border(1.dp, DeskColors.DividerSubtle, RoundedCornerShape(50))
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = "v${BuildConfig.VERSION_NAME}",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = DeskColors.AccentBlue
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // Row 2: Full-visibility Tab Selector (2x3 grid in portrait so ALL 6 tabs are visible; single row in landscape)
+        if (isLandscape) {
             Row(
                 modifier = Modifier
-                    .weight(1f)
+                    .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 SettingsTab.entries.forEach { tab ->
-                    val selected = tab == activeTab
+                    SettingsTabChip(
+                        tab = tab,
+                        selected = tab == activeTab,
+                        onClick = { activeTab = tab }
+                    )
+                }
+            }
+        } else {
+            val rows = SettingsTab.entries.chunked(3)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                rows.forEach { rowTabs ->
                     Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(if (selected) Color(0xFF1D3557) else DeskColors.SurfaceCard)
-                            .border(
-                                1.dp,
-                                if (selected) DeskColors.AccentBlue else DeskColors.DividerSubtle,
-                                RoundedCornerShape(50)
-                            )
-                            .clickable { activeTab = tab }
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = tab.icon,
-                            contentDescription = null,
-                            tint = if (selected) DeskColors.AccentBlue else DeskColors.TextSecondary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = tab.label,
-                            fontSize = 13.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (selected) DeskColors.TextPrimary else DeskColors.TextSecondary
-                        )
+                        rowTabs.forEach { tab ->
+                            SettingsTabChip(
+                                tab = tab,
+                                selected = tab == activeTab,
+                                onClick = { activeTab = tab },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                 }
             }
@@ -239,11 +263,49 @@ fun SettingsScreen(
 }
 
 @Composable
+private fun SettingsTabChip(
+    tab: SettingsTab,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (selected) Color(0xFF1D3557) else DeskColors.SurfaceCard)
+            .border(
+                1.dp,
+                if (selected) DeskColors.AccentBlue else DeskColors.DividerSubtle,
+                RoundedCornerShape(14.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            imageVector = tab.icon,
+            contentDescription = null,
+            tint = if (selected) DeskColors.AccentBlue else DeskColors.TextSecondary,
+            modifier = Modifier.size(15.dp)
+        )
+        Spacer(modifier = Modifier.width(5.dp))
+        Text(
+            text = tab.label,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (selected) DeskColors.TextPrimary else DeskColors.TextSecondary,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
 private fun DisplaySettingsSection(
     settings: DeskHubSettings,
     onUpdate: ((DeskHubSettings) -> DeskHubSettings) -> Unit
 ) {
-    SettingsCard(title = "桌面模式与时钟样式") {
+    SettingsCard(title = "iPhone StandBy 桌面模式与时钟样式") {
         ChipSelectorRow(
             label = "默认显示模式",
             options = listOf(
@@ -258,18 +320,31 @@ private fun DisplaySettingsSection(
         ChipSelectorRow(
             label = "时钟风格",
             options = listOf(
-                ClockStyle.FLIP to "翻页时钟",
-                ClockStyle.MINIMAL to "大字极简",
-                ClockStyle.AMBIENT to "侧栏状态"
+                ClockStyle.STANDBY_FLOAT to "StandBy 大字",
+                ClockStyle.STANDBY_ANALOG to "StandBy 指针",
+                ClockStyle.FLIP to "质感翻页",
+                ClockStyle.MINIMAL to "极简细体"
             ),
             selected = settings.clockStyle,
             onSelect = { style -> onUpdate { it.copy(clockStyle = style) } }
         )
+        Spacer(modifier = Modifier.height(10.dp))
+        ChipSelectorRow(
+            label = "StandBy 配色主题",
+            options = ClockTheme.entries.map { it to it.label },
+            selected = settings.clockTheme,
+            onSelect = { theme -> onUpdate { it.copy(clockTheme = theme) } }
+        )
         Spacer(modifier = Modifier.height(8.dp))
+        ToggleRow(
+            "夜间微光暗红模式 (iPhone Night Mode)",
+            "房间光线偏暗时自动将时钟切换为不刺眼的护眼暗红色，全黑后再自动息屏",
+            settings.nightRedModeInDimLight
+        ) { v -> onUpdate { it.copy(nightRedModeInDimLight = v) } }
         ToggleRow("24 小时制", "关闭后显示 AM/PM 12 小时制", settings.use24HourFormat) { v ->
             onUpdate { it.copy(use24HourFormat = v) }
         }
-        ToggleRow("显示秒数", "在时钟旁显示实时秒数", settings.showSeconds) { v ->
+        ToggleRow("显示秒数", "在数字时钟旁显示实时秒数", settings.showSeconds) { v ->
             onUpdate { it.copy(showSeconds = v) }
         }
         ToggleRow("全屏相簿角落显示时间", "在电子相簿模式左下角叠印时钟日期", settings.photoOverlayClock) { v ->
