@@ -9,7 +9,7 @@ enum class DisplayMode {
 }
 
 /**
- * The 5 iconic Apple StandBy full-screen clock faces (Image 6 #1-#5).
+ * The 5 iconic Apple StandBy full-screen clock faces.
  */
 enum class FullClockStyle(val label: String) {
     ANALOG_WIDE("指針"),
@@ -20,14 +20,23 @@ enum class FullClockStyle(val label: String) {
 }
 
 /**
- * Symmetric widgets that can be placed in EITHER the Left slot OR the Right slot in Split Mode.
+ * Clock-only options for the Clock side of Split Mode (never overlaps with SplitInfoWidget).
  */
-enum class SlotWidget(val label: String) {
-    SQUARE_CLOCK("方形指針"),
-    ROUND_CLOCK("圓形指針"),
+enum class SplitClockStyle(val label: String) {
+    FLOAT_BUBBLE("浮動泡泡"),
+    SQUARE_ANALOG("方形指針"),
+    ROUND_ANALOG("圓形指針"),
+    DIGITAL_TALL("數位大字"),
+    FLIP("質感翻頁")
+}
+
+/**
+ * Info/utility widget options for the Info side of Split Mode (never overlaps with SplitClockStyle).
+ */
+enum class SplitInfoWidget(val label: String) {
+    WEATHER("即時天氣"),
     BIG_DATE("大字日期"),
     DATE_LUNAR_CALENDAR("日期農曆"),
-    WEATHER("即時天氣"),
     CALENDAR("本月月曆"),
     SMART_HOME("智慧家電"),
     PHOTOS("電子相簿")
@@ -93,10 +102,11 @@ enum class SmartPlugPreset {
 
 @Serializable
 data class DeskHubSettings(
-    // Display & StandBy Architecture (3 pages: SPLIT dual-slot, PHOTO_FRAME, CLOCK full-screen)
+    // Display & StandBy Architecture (3 pages: SPLIT clock+info, PHOTO_FRAME, CLOCK full-screen)
     val displayMode: DisplayMode = DisplayMode.SPLIT,
-    val leftSlotWidget: SlotWidget = SlotWidget.BIG_DATE,
-    val rightSlotWidget: SlotWidget = SlotWidget.WEATHER,
+    val splitClockStyle: SplitClockStyle = SplitClockStyle.FLOAT_BUBBLE,
+    val splitInfoWidget: SplitInfoWidget = SplitInfoWidget.WEATHER,
+    val swapSplitSides: Boolean = false,
     val fullClockStyle: FullClockStyle = FullClockStyle.FLOAT_BUBBLE,
     val clockTheme: ClockTheme = ClockTheme.OCEAN_BLUE,
     val alwaysShowBatteryRing: Boolean = false,

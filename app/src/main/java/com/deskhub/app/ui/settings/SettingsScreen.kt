@@ -72,14 +72,16 @@ import com.deskhub.app.data.DeskHubSettings
 import com.deskhub.app.data.DisplayMode
 import com.deskhub.app.data.FullClockStyle
 import com.deskhub.app.data.PhotoSource
-import com.deskhub.app.data.SlotWidget
 import com.deskhub.app.data.SmartHomeIcon
 import com.deskhub.app.data.SmartHomeTile
 import com.deskhub.app.data.SmartPlugPreset
+import com.deskhub.app.data.SplitClockStyle
+import com.deskhub.app.data.SplitInfoWidget
 import com.deskhub.app.photos.DeskPhoto
 import com.deskhub.app.sensor.LightReading
 import com.deskhub.app.ui.desk.FullScreenStandByClock
-import com.deskhub.app.ui.desk.StandBySlotStack
+import com.deskhub.app.ui.desk.SplitClockPane
+import com.deskhub.app.ui.desk.SplitInfoPane
 import com.deskhub.app.ui.theme.DeskColors
 import com.deskhub.app.weather.WeatherState
 import kotlin.math.roundToInt
@@ -334,46 +336,46 @@ private fun DisplayAndLayoutSection(
                     }
                 }
                 DisplayMode.SPLIT -> {
+                    val clockMini: @Composable (Modifier) -> Unit = { m ->
+                        SplitClockPane(
+                            style = settings.splitClockStyle,
+                            theme = settings.clockTheme,
+                            use24Hour = settings.use24HourFormat,
+                            showSeconds = settings.showSeconds,
+                            showNextAlarm = false,
+                            isNightRed = false,
+                            onCycleClock = {},
+                            showIndicatorDots = false,
+                            modifier = m.border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(20.dp))
+                        )
+                    }
+                    val infoMini: @Composable (Modifier) -> Unit = { m ->
+                        SplitInfoPane(
+                            widget = settings.splitInfoWidget,
+                            weather = weather,
+                            tiles = settings.smartHomeTiles,
+                            photos = emptyList<DeskPhoto>(),
+                            slideshowIntervalSec = settings.slideshowIntervalSec,
+                            use24Hour = settings.use24HourFormat,
+                            isNightRed = false,
+                            onCycleWidget = {},
+                            onRefreshWeather = {},
+                            onToggleTile = {},
+                            showIndicatorDots = false,
+                            modifier = m.border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(20.dp))
+                        )
+                    }
                     Row(
                         modifier = Modifier.fillMaxSize(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        StandBySlotStack(
-                            widget = settings.leftSlotWidget,
-                            theme = settings.clockTheme,
-                            weather = weather,
-                            tiles = settings.smartHomeTiles,
-                            photos = emptyList<DeskPhoto>(),
-                            slideshowIntervalSec = settings.slideshowIntervalSec,
-                            use24Hour = settings.use24HourFormat,
-                            isNightRed = false,
-                            onCycleWidget = {},
-                            onRefreshWeather = {},
-                            onToggleTile = {},
-                            showIndicatorDots = false,
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(20.dp))
-                        )
-                        StandBySlotStack(
-                            widget = settings.rightSlotWidget,
-                            theme = settings.clockTheme,
-                            weather = weather,
-                            tiles = settings.smartHomeTiles,
-                            photos = emptyList<DeskPhoto>(),
-                            slideshowIntervalSec = settings.slideshowIntervalSec,
-                            use24Hour = settings.use24HourFormat,
-                            isNightRed = false,
-                            onCycleWidget = {},
-                            onRefreshWeather = {},
-                            onToggleTile = {},
-                            showIndicatorDots = false,
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(20.dp))
-                        )
+                        if (settings.swapSplitSides) {
+                            infoMini(Modifier.weight(1f).fillMaxHeight())
+                            clockMini(Modifier.weight(1f).fillMaxHeight())
+                        } else {
+                            clockMini(Modifier.weight(1f).fillMaxHeight())
+                            infoMini(Modifier.weight(1f).fillMaxHeight())
+                        }
                     }
                 }
             }
@@ -394,14 +396,7 @@ private fun DisplayAndLayoutSection(
                         .clip(RoundedCornerShape(50))
                         .background(Color(0xFF1F334F))
                         .border(1.dp, DeskColors.AccentBlue, RoundedCornerShape(50))
-                        .clickable {
-                            onUpdate {
-                                it.copy(
-                                    leftSlotWidget = it.rightSlotWidget,
-                                    rightSlotWidget = it.leftSlotWidget
-                                )
-                            }
-                        }
+                        .clickable { onUpdate { it.copy(swapSplitSides = !it.swapSplitSides) } }
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -420,7 +415,7 @@ private fun DisplayAndLayoutSection(
         ChipSelectorRow(
             label = "",
             options = listOf(
-                DisplayMode.SPLIT to "雙欄小工具",
+                DisplayMode.SPLIT to "雙欄（時鐘 + 資訊）",
                 DisplayMode.PHOTO_FRAME to "全螢幕相簿",
                 DisplayMode.CLOCK to "全螢幕大時鐘"
             ),
@@ -431,35 +426,21 @@ private fun DisplayAndLayoutSection(
         Spacer(modifier = Modifier.height(12.dp))
 
         if (settings.displayMode == DisplayMode.SPLIT) {
-            // Symmetric Left & Right Slot Selectors — auto-swaps if you pick what's on the opposite side so they never duplicate!
+            // Strictly non-overlapping: Clock side only picks Clocks (incl. Float Bubble), Info side only picks Info cards!
+            val clockLabel = if (settings.swapSplitSides) "右側：時鐘樣式" else "左側：時鐘樣式"
+            val infoLabel = if (settings.swapSplitSides) "左側：資訊卡片" else "右側：資訊卡片"
             ChipSelectorRow(
-                label = "左側卡片（雙欄）",
-                options = SlotWidget.entries.map { it to it.label },
-                selected = settings.leftSlotWidget,
-                onSelect = { w ->
-                    onUpdate {
-                        if (w == it.rightSlotWidget) {
-                            it.copy(leftSlotWidget = w, rightSlotWidget = it.leftSlotWidget)
-                        } else {
-                            it.copy(leftSlotWidget = w)
-                        }
-                    }
-                }
+                label = clockLabel,
+                options = SplitClockStyle.entries.map { it to it.label },
+                selected = settings.splitClockStyle,
+                onSelect = { c -> onUpdate { it.copy(splitClockStyle = c) } }
             )
             Spacer(modifier = Modifier.height(10.dp))
             ChipSelectorRow(
-                label = "右側卡片（雙欄）",
-                options = SlotWidget.entries.map { it to it.label },
-                selected = settings.rightSlotWidget,
-                onSelect = { w ->
-                    onUpdate {
-                        if (w == it.leftSlotWidget) {
-                            it.copy(rightSlotWidget = w, leftSlotWidget = it.rightSlotWidget)
-                        } else {
-                            it.copy(rightSlotWidget = w)
-                        }
-                    }
-                }
+                label = infoLabel,
+                options = SplitInfoWidget.entries.map { it to it.label },
+                selected = settings.splitInfoWidget,
+                onSelect = { w -> onUpdate { it.copy(splitInfoWidget = w) } }
             )
         } else if (settings.displayMode == DisplayMode.CLOCK) {
             ChipSelectorRow(

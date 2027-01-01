@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.deskhub.app.data.ClockTheme
 import com.deskhub.app.data.FullClockStyle
+import com.deskhub.app.data.SplitClockStyle
 import com.deskhub.app.weather.WeatherState
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -50,6 +51,126 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
+
+@Composable
+fun SplitClockView(
+    style: SplitClockStyle,
+    theme: ClockTheme,
+    isNightRedActive: Boolean,
+    use24Hour: Boolean,
+    showSeconds: Boolean,
+    showNextAlarm: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val now = rememberCurrentDateTime()
+    val nextAlarm = if (showNextAlarm) rememberNextSystemAlarmText() else null
+    val palette = remember(theme, isNightRedActive) { paletteFor(theme, isNightRedActive) }
+
+    val hourBubble = if (use24Hour) "%02d".format(now.hour) else {
+        val h12 = now.hour % 12
+        "%d".format(if (h12 == 0) 12 else h12)
+    }
+    val hour2Digit = "%02d".format(if (use24Hour) now.hour else (now.hour % 12).let { if (it == 0) 12 else it })
+    val minStr = "%02d".format(now.minute)
+    val secStr = "%02d".format(now.second)
+    val amPm = if (use24Hour) "" else if (now.hour < 12) "AM" else "PM"
+    val dateStr = remember(now.toLocalDate()) {
+        now.format(DateTimeFormatter.ofPattern("M月d日  EEEE", Locale.TRADITIONAL_CHINESE))
+    }
+
+    when (style) {
+        SplitClockStyle.FLOAT_BUBBLE -> FloatBubbleStandByClock(
+            hour = hourBubble,
+            minute = minStr,
+            nextAlarm = nextAlarm,
+            palette = palette,
+            isNightRed = isNightRedActive,
+            modifier = modifier
+        )
+        SplitClockStyle.SQUARE_ANALOG -> StandBySquareAnalogClock(
+            now = now,
+            palette = palette,
+            modifier = modifier
+        )
+        SplitClockStyle.ROUND_ANALOG -> StandByRoundAnalogClock(
+            now = now,
+            palette = palette,
+            modifier = modifier
+        )
+        SplitClockStyle.DIGITAL_TALL -> CompactDigitalTallClock(
+            hour = hourBubble,
+            minute = minStr,
+            dateStr = dateStr,
+            palette = palette,
+            isNightRed = isNightRedActive,
+            modifier = modifier
+        )
+        SplitClockStyle.FLIP -> StandByFlipClock(
+            hour = hour2Digit,
+            minute = minStr,
+            second = secStr,
+            amPm = amPm,
+            showSeconds = showSeconds,
+            dateStr = dateStr,
+            palette = palette,
+            modifier = modifier
+        )
+    }
+}
+
+@Composable
+private fun CompactDigitalTallClock(
+    hour: String,
+    minute: String,
+    dateStr: String,
+    palette: StandByPalette,
+    isNightRed: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val digitColor = if (isNightRed) Color(0xFFFF453A) else palette.bubbleLight
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Canvas(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxSize()
+        ) {
+            val timeText = "$hour:$minute"
+            val h = size.height
+            val w = size.width
+            val fontSizePx = min(h * 0.78f, w / (timeText.length * 0.44f)).coerceIn(64f, h * 0.86f)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = digitColor.toArgb()
+                textSize = fontSizePx
+                textScaleX = 0.72f
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                textAlign = Paint.Align.CENTER
+                style = Paint.Style.FILL_AND_STROKE
+                strokeWidth = fontSizePx * 0.032f
+                strokeJoin = Paint.Join.ROUND
+                strokeCap = Paint.Cap.ROUND
+            }
+            val fm = paint.fontMetrics
+            val baseline = h / 2f - (fm.ascent + fm.descent) / 2f
+            drawIntoCanvas { canvas ->
+                canvas.nativeCanvas.drawText(timeText, w / 2f, baseline, paint)
+            }
+        }
+        Text(
+            text = dateStr,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            color = palette.secondaryText,
+            maxLines = 1
+        )
+    }
+}
 
 @Composable
 fun FullScreenStandByClock(

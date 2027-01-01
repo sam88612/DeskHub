@@ -12,9 +12,10 @@ import com.deskhub.app.data.ClockTheme
 import com.deskhub.app.data.DeskHubSettings
 import com.deskhub.app.data.DisplayMode
 import com.deskhub.app.data.FullClockStyle
-import com.deskhub.app.data.SlotWidget
 import com.deskhub.app.data.SmartHomeTile
 import com.deskhub.app.data.SmartPlugPreset
+import com.deskhub.app.data.SplitClockStyle
+import com.deskhub.app.data.SplitInfoWidget
 import com.deskhub.app.gemini.GeminiToolExecutor
 import com.deskhub.app.gemini.VoiceAssistantManager
 import com.deskhub.app.gemini.VoiceState
@@ -718,43 +719,24 @@ class DeskHubViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun cycleLeftSlotWidget(step: Int) {
-        val all = SlotWidget.entries
-        val other = settings.value.rightSlotWidget
-        var idx = all.indexOf(settings.value.leftSlotWidget).coerceAtLeast(0)
-        repeat(all.size) {
-            idx = (idx + step + all.size) % all.size
-            if (all[idx] != other) {
-                val next = all[idx]
-                updateSettings { it.copy(leftSlotWidget = next) }
-                showBanner("左側卡片：${next.label}")
-                return
-            }
-        }
+    fun cycleSplitClock(step: Int) {
+        val all = SplitClockStyle.entries
+        val idx = all.indexOf(settings.value.splitClockStyle).coerceAtLeast(0)
+        val next = all[(idx + step + all.size) % all.size]
+        updateSettings { it.copy(splitClockStyle = next) }
+        showBanner("時鐘樣式：${next.label}")
     }
 
-    fun cycleRightSlotWidget(step: Int) {
-        val all = SlotWidget.entries
-        val other = settings.value.leftSlotWidget
-        var idx = all.indexOf(settings.value.rightSlotWidget).coerceAtLeast(0)
-        repeat(all.size) {
-            idx = (idx + step + all.size) % all.size
-            if (all[idx] != other) {
-                val next = all[idx]
-                updateSettings { it.copy(rightSlotWidget = next) }
-                showBanner("右側卡片：${next.label}")
-                return
-            }
-        }
+    fun cycleSplitInfoWidget(step: Int) {
+        val all = SplitInfoWidget.entries
+        val idx = all.indexOf(settings.value.splitInfoWidget).coerceAtLeast(0)
+        val next = all[(idx + step + all.size) % all.size]
+        updateSettings { it.copy(splitInfoWidget = next) }
+        showBanner("資訊卡片：${next.label}")
     }
 
-    fun swapSplitSlots() {
-        updateSettings {
-            it.copy(
-                leftSlotWidget = it.rightSlotWidget,
-                rightSlotWidget = it.leftSlotWidget
-            )
-        }
+    fun swapSplitSides() {
+        updateSettings { it.copy(swapSplitSides = !it.swapSplitSides) }
     }
 
     fun cycleFullClockStyle(step: Int) {

@@ -518,7 +518,7 @@ private fun StandByFloatClock(
 }
 
 @Composable
-private fun StandByFlipClock(
+internal fun StandByFlipClock(
     hour: String,
     minute: String,
     second: String,

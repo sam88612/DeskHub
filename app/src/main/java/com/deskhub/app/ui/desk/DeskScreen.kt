@@ -64,8 +64,9 @@ import com.deskhub.app.data.DarkSleepMode
 import com.deskhub.app.data.DeskHubSettings
 import com.deskhub.app.data.DisplayMode
 import com.deskhub.app.data.FullClockStyle
-import com.deskhub.app.data.SlotWidget
 import com.deskhub.app.data.SmartHomeTile
+import com.deskhub.app.data.SplitClockStyle
+import com.deskhub.app.data.SplitInfoWidget
 import com.deskhub.app.gemini.VoiceState
 import com.deskhub.app.photos.DeskPhoto
 import com.deskhub.app.sensor.DarkRoomState
@@ -90,8 +91,8 @@ fun DeskScreen(
     statusBanner: String?,
     onSwitchMode: (DisplayMode) -> Unit,
     onCycleDisplayPage: (Int) -> Unit,
-    onCycleLeftSlot: (Int) -> Unit,
-    onCycleRightSlot: (Int) -> Unit,
+    onCycleSplitClock: (Int) -> Unit,
+    onCycleSplitInfo: (Int) -> Unit,
     onCycleFullClock: (Int) -> Unit,
     onCycleClockTheme: () -> Unit,
     onRefreshWeather: () -> Unit,
@@ -215,7 +216,34 @@ fun DeskScreen(
                 }
 
                 DisplayMode.SPLIT -> {
-                    // Symmetric Dual-Slot StandBy View: BOTH Left & Right slots can hold ANY widget!
+                    val clockPane: @Composable (Modifier) -> Unit = { mod ->
+                        SplitClockPane(
+                            style = settings.splitClockStyle,
+                            theme = settings.clockTheme,
+                            use24Hour = settings.use24HourFormat,
+                            showSeconds = settings.showSeconds,
+                            showNextAlarm = settings.showNextAlarmBadge,
+                            isNightRed = isNightRedActive,
+                            onCycleClock = onCycleSplitClock,
+                            modifier = mod
+                        )
+                    }
+                    val infoPane: @Composable (Modifier) -> Unit = { mod ->
+                        SplitInfoPane(
+                            widget = settings.splitInfoWidget,
+                            weather = weather,
+                            tiles = settings.smartHomeTiles,
+                            photos = photos,
+                            slideshowIntervalSec = settings.slideshowIntervalSec,
+                            use24Hour = settings.use24HourFormat,
+                            isNightRed = isNightRedActive,
+                            onCycleWidget = onCycleSplitInfo,
+                            onRefreshWeather = onRefreshWeather,
+                            onToggleTile = onToggleSmartHomeTile,
+                            modifier = mod
+                        )
+                    }
+
                     if (isLandscape) {
                         Row(
                             modifier = Modifier
@@ -223,34 +251,13 @@ fun DeskScreen(
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
                             horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            StandBySlotStack(
-                                widget = settings.leftSlotWidget,
-                                theme = settings.clockTheme,
-                                weather = weather,
-                                tiles = settings.smartHomeTiles,
-                                photos = photos,
-                                slideshowIntervalSec = settings.slideshowIntervalSec,
-                                use24Hour = settings.use24HourFormat,
-                                isNightRed = isNightRedActive,
-                                onCycleWidget = onCycleLeftSlot,
-                                onRefreshWeather = onRefreshWeather,
-                                onToggleTile = onToggleSmartHomeTile,
-                                modifier = Modifier.weight(1f).fillMaxHeight()
-                            )
-                            StandBySlotStack(
-                                widget = settings.rightSlotWidget,
-                                theme = settings.clockTheme,
-                                weather = weather,
-                                tiles = settings.smartHomeTiles,
-                                photos = photos,
-                                slideshowIntervalSec = settings.slideshowIntervalSec,
-                                use24Hour = settings.use24HourFormat,
-                                isNightRed = isNightRedActive,
-                                onCycleWidget = onCycleRightSlot,
-                                onRefreshWeather = onRefreshWeather,
-                                onToggleTile = onToggleSmartHomeTile,
-                                modifier = Modifier.weight(1f).fillMaxHeight()
-                            )
+                            if (settings.swapSplitSides) {
+                                infoPane(Modifier.weight(1f).fillMaxHeight())
+                                clockPane(Modifier.weight(1f).fillMaxHeight())
+                            } else {
+                                clockPane(Modifier.weight(1f).fillMaxHeight())
+                                infoPane(Modifier.weight(1f).fillMaxHeight())
+                            }
                         }
                     } else {
                         Column(
@@ -260,34 +267,13 @@ fun DeskScreen(
                                 .padding(start = 16.dp, end = 16.dp, top = 50.dp, bottom = 84.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            StandBySlotStack(
-                                widget = settings.leftSlotWidget,
-                                theme = settings.clockTheme,
-                                weather = weather,
-                                tiles = settings.smartHomeTiles,
-                                photos = photos,
-                                slideshowIntervalSec = settings.slideshowIntervalSec,
-                                use24Hour = settings.use24HourFormat,
-                                isNightRed = isNightRedActive,
-                                onCycleWidget = onCycleLeftSlot,
-                                onRefreshWeather = onRefreshWeather,
-                                onToggleTile = onToggleSmartHomeTile,
-                                modifier = Modifier.weight(1f).fillMaxWidth()
-                            )
-                            StandBySlotStack(
-                                widget = settings.rightSlotWidget,
-                                theme = settings.clockTheme,
-                                weather = weather,
-                                tiles = settings.smartHomeTiles,
-                                photos = photos,
-                                slideshowIntervalSec = settings.slideshowIntervalSec,
-                                use24Hour = settings.use24HourFormat,
-                                isNightRed = isNightRedActive,
-                                onCycleWidget = onCycleRightSlot,
-                                onRefreshWeather = onRefreshWeather,
-                                onToggleTile = onToggleSmartHomeTile,
-                                modifier = Modifier.weight(1f).fillMaxWidth()
-                            )
+                            if (settings.swapSplitSides) {
+                                infoPane(Modifier.weight(1f).fillMaxWidth())
+                                clockPane(Modifier.weight(1f).fillMaxWidth())
+                            } else {
+                                clockPane(Modifier.weight(1f).fillMaxWidth())
+                                infoPane(Modifier.weight(1f).fillMaxWidth())
+                            }
                         }
                     }
                 }
@@ -578,9 +564,66 @@ private fun StandByClockCustomizerView(
 }
 
 @Composable
-fun StandBySlotStack(
-    widget: SlotWidget,
+fun SplitClockPane(
+    style: SplitClockStyle,
     theme: ClockTheme,
+    use24Hour: Boolean,
+    showSeconds: Boolean,
+    showNextAlarm: Boolean,
+    isNightRed: Boolean,
+    onCycleClock: (Int) -> Unit,
+    showIndicatorDots: Boolean = true,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(28.dp))
+            .background(Color.Black)
+            .verticalSwipeStepper(onStep = onCycleClock)
+    ) {
+        AnimatedContent(
+            targetState = style,
+            transitionSpec = { fadeIn() togetherWith fadeOut() },
+            label = "splitClockAnim"
+        ) { activeStyle ->
+            SplitClockView(
+                style = activeStyle,
+                theme = theme,
+                isNightRedActive = isNightRed,
+                use24Hour = use24Hour,
+                showSeconds = showSeconds,
+                showNextAlarm = showNextAlarm
+            )
+        }
+
+        if (showIndicatorDots) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                SplitClockStyle.entries.forEach { entry ->
+                    val isActive = entry == style
+                    Box(
+                        modifier = Modifier
+                            .size(if (isActive) 5.5.dp else 3.5.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (isActive) Color.White.copy(alpha = 0.72f)
+                                else Color.White.copy(alpha = 0.18f)
+                            )
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SplitInfoPane(
+    widget: SplitInfoWidget,
     weather: WeatherState,
     tiles: List<SmartHomeTile>,
     photos: List<DeskPhoto>,
@@ -602,37 +645,29 @@ fun StandBySlotStack(
         AnimatedContent(
             targetState = widget,
             transitionSpec = { fadeIn() togetherWith fadeOut() },
-            label = "slotWidgetAnim"
+            label = "splitInfoAnim"
         ) { active ->
             when (active) {
-                SlotWidget.SQUARE_CLOCK -> StandBySquareAnalogSlotClock(
-                    theme = theme,
-                    isNightRed = isNightRed
-                )
-                SlotWidget.ROUND_CLOCK -> StandByRoundAnalogSlotClock(
-                    theme = theme,
-                    isNightRed = isNightRed
-                )
-                SlotWidget.BIG_DATE -> BigDateWidgetCard(
-                    isNightRed = isNightRed
-                )
-                SlotWidget.DATE_LUNAR_CALENDAR -> DateLunarCalendarWidgetCard(
-                    isNightRed = isNightRed
-                )
-                SlotWidget.WEATHER -> WeatherWidgetCard(
+                SplitInfoWidget.WEATHER -> WeatherWidgetCard(
                     weather = weather,
                     isNightRed = isNightRed,
                     onRefresh = onRefreshWeather
                 )
-                SlotWidget.CALENDAR -> CalendarWidgetCard(
+                SplitInfoWidget.BIG_DATE -> BigDateWidgetCard(
                     isNightRed = isNightRed
                 )
-                SlotWidget.SMART_HOME -> SmartHomeWidgetCard(
+                SplitInfoWidget.DATE_LUNAR_CALENDAR -> DateLunarCalendarWidgetCard(
+                    isNightRed = isNightRed
+                )
+                SplitInfoWidget.CALENDAR -> CalendarWidgetCard(
+                    isNightRed = isNightRed
+                )
+                SplitInfoWidget.SMART_HOME -> SmartHomeWidgetCard(
                     tiles = tiles,
                     isNightRed = isNightRed,
                     onToggleTile = onToggleTile
                 )
-                SlotWidget.PHOTOS -> PhotoFrameView(
+                SplitInfoWidget.PHOTOS -> PhotoFrameView(
                     photos = photos,
                     intervalSeconds = slideshowIntervalSec,
                     showCornerClock = false,
@@ -649,7 +684,7 @@ fun StandBySlotStack(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                SlotWidget.entries.forEach { entry ->
+                SplitInfoWidget.entries.forEach { entry ->
                     val isActive = entry == widget
                     Box(
                         modifier = Modifier
