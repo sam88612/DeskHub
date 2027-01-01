@@ -72,7 +72,10 @@ import com.deskhub.app.data.DarkSleepMode
 import com.deskhub.app.data.DeskHubSettings
 import com.deskhub.app.data.DisplayMode
 import com.deskhub.app.data.PhotoSource
+import com.deskhub.app.data.SmartHomeIcon
+import com.deskhub.app.data.SmartHomeTile
 import com.deskhub.app.data.SmartPlugPreset
+import com.deskhub.app.data.StandByWidget
 import com.deskhub.app.photos.GooglePhotosPickerClient
 import com.deskhub.app.sensor.LightReading
 import com.deskhub.app.ui.theme.DeskColors
@@ -98,6 +101,8 @@ fun SettingsScreen(
     webhookLogs: List<WebhookLogEntry>,
     updateUi: UpdateUiState,
     onUpdateSettings: ((DeskHubSettings) -> DeskHubSettings) -> Unit,
+    onSearchWeatherCity: (String) -> Unit,
+    onUpdateSmartHomeTile: (SmartHomeTile) -> Unit,
     onPickLocalPhotos: () -> Unit,
     onPickLocalFolder: () -> Unit,
     onClearLocalPhotos: () -> Unit,
@@ -215,7 +220,12 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             when (activeTab) {
-                SettingsTab.DISPLAY -> DisplaySettingsSection(settings, onUpdateSettings)
+                SettingsTab.DISPLAY -> DisplaySettingsSection(
+                    settings = settings,
+                    onUpdate = onUpdateSettings,
+                    onSearchWeatherCity = onSearchWeatherCity,
+                    onUpdateSmartHomeTile = onUpdateSmartHomeTile
+                )
                 SettingsTab.LIGHT -> LightSensorSettingsSection(settings, light, onUpdateSettings)
                 SettingsTab.PHOTOS -> PhotoSettingsSection(
                     settings = settings,
@@ -303,15 +313,26 @@ private fun SettingsTabChip(
 @Composable
 private fun DisplaySettingsSection(
     settings: DeskHubSettings,
-    onUpdate: ((DeskHubSettings) -> DeskHubSettings) -> Unit
+    onUpdate: ((DeskHubSettings) -> DeskHubSettings) -> Unit,
+    onSearchWeatherCity: (String) -> Unit,
+    onUpdateSmartHomeTile: (SmartHomeTile) -> Unit
 ) {
+    var cityInput by remember(settings.weatherCity) { mutableStateOf(settings.weatherCity) }
+
     SettingsCard(title = "iPhone StandBy 桌面模式与时钟样式") {
+        Text(
+            text = "提示：在雙欄模式中，左右兩側都可以直接「上下滑動」快速切換時鐘風格與右側小工具（天氣 / 月曆農曆 / 智慧家電 / 相簿）。",
+            fontSize = 12.sp,
+            color = DeskColors.TextSecondary,
+            lineHeight = 17.sp
+        )
+        Spacer(modifier = Modifier.height(10.dp))
         ChipSelectorRow(
             label = "默认显示模式",
             options = listOf(
-                DisplayMode.CLOCK to "电子时钟",
-                DisplayMode.PHOTO_FRAME to "电子相簿",
-                DisplayMode.SPLIT to "时钟 + 相簿双栏"
+                DisplayMode.SPLIT to "StandBy 雙欄（時鐘 + 互動卡片）",
+                DisplayMode.CLOCK to "全螢幕大時鐘",
+                DisplayMode.PHOTO_FRAME to "全螢幕電子相簿"
             ),
             selected = settings.displayMode,
             onSelect = { mode -> onUpdate { it.copy(displayMode = mode) } }
@@ -320,13 +341,22 @@ private fun DisplaySettingsSection(
         ChipSelectorRow(
             label = "时钟风格",
             options = listOf(
-                ClockStyle.STANDBY_FLOAT to "StandBy 大字",
-                ClockStyle.STANDBY_ANALOG to "StandBy 指针",
-                ClockStyle.FLIP to "质感翻页",
-                ClockStyle.MINIMAL to "极简细体"
+                ClockStyle.STANDBY_BUBBLE to "StandBy 泡泡大字",
+                ClockStyle.STANDBY_SQUARE to "StandBy 方形指針",
+                ClockStyle.STANDBY_ROUND to "StandBy 圓形指針",
+                ClockStyle.STANDBY_FLOAT to "StandBy 漸層大字",
+                ClockStyle.FLIP to "質感翻頁",
+                ClockStyle.MINIMAL to "極簡細體"
             ),
             selected = settings.clockStyle,
             onSelect = { style -> onUpdate { it.copy(clockStyle = style) } }
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        ChipSelectorRow(
+            label = "雙欄右側小工具",
+            options = StandByWidget.entries.map { it to it.label },
+            selected = settings.activeRightWidget,
+            onSelect = { w -> onUpdate { it.copy(activeRightWidget = w) } }
         )
         Spacer(modifier = Modifier.height(10.dp))
         ChipSelectorRow(
@@ -336,6 +366,16 @@ private fun DisplaySettingsSection(
             onSelect = { theme -> onUpdate { it.copy(clockTheme = theme) } }
         )
         Spacer(modifier = Modifier.height(8.dp))
+        ToggleRow(
+            "右上角顯示綠色圓形充電進度環",
+            "開啟顯示 Apple 風格綠色圓形充電環；關閉顯示電量 + 溫度膠囊",
+            settings.useCircularBatteryRing
+        ) { v -> onUpdate { it.copy(useCircularBatteryRing = v) } }
+        ToggleRow(
+            "顯示下一個系統鬧鐘 (⏰ 上午6:50)",
+            "自動讀取手機系統下一個鬧鐘並顯示在大時鐘右下角",
+            settings.showNextAlarmBadge
+        ) { v -> onUpdate { it.copy(showNextAlarmBadge = v) } }
         ToggleRow(
             "夜间微光暗红模式 (iPhone Night Mode)",
             "房间光线偏暗时自动将时钟切换为不刺眼的护眼暗红色，全黑后再自动息屏",
@@ -349,6 +389,99 @@ private fun DisplaySettingsSection(
         }
         ToggleRow("全屏相簿角落显示时间", "在电子相簿模式左下角叠印时钟日期", settings.photoOverlayClock) { v ->
             onUpdate { it.copy(photoOverlayClock = v) }
+        }
+    }
+
+    SettingsCard(title = "即時天氣地區設定（免 API Key）") {
+        Text(
+            text = "目前地區：${settings.weatherCity}（${"%.2f".format(settings.weatherLatitude)}, ${"%.2f".format(settings.weatherLongitude)}）",
+            fontSize = 13.sp,
+            color = DeskColors.TextSecondary
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(modifier = Modifier.weight(1f)) {
+                DeskTextField(
+                    label = "城市或地區名稱",
+                    value = cityInput,
+                    placeholder = "台北、台中、高雄、Tokyo...",
+                    onValueChange = { cityInput = it }
+                )
+            }
+            Button(
+                onClick = { onSearchWeatherCity(cityInput) },
+                colors = ButtonDefaults.buttonColors(containerColor = DeskColors.AccentBlue)
+            ) {
+                Text("搜尋套用", color = Color(0xFF06101E), fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+
+    SettingsCard(title = "智慧家電 2×2 快捷開關設定") {
+        Text(
+            text = "點擊雙欄右側「智慧家電」4 格按鈕可一鍵切換狀態，並發送對應 Webhook 給 Home Assistant / IFTTT / Shelly。",
+            fontSize = 12.sp,
+            color = DeskColors.TextSecondary,
+            lineHeight = 17.sp
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        settings.smartHomeTiles.forEachIndexed { idx, tile ->
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 10.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFF0B101A))
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "按鍵 ${idx + 1}：${tile.room} · ${tile.name}",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = DeskColors.AccentTeal
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        DeskTextField(
+                            label = "房間",
+                            value = tile.room,
+                            placeholder = "客廳",
+                            onValueChange = { v -> onUpdateSmartHomeTile(tile.copy(room = v)) }
+                        )
+                    }
+                    Box(modifier = Modifier.weight(1.2f)) {
+                        DeskTextField(
+                            label = "裝置名稱",
+                            value = tile.name,
+                            placeholder = "客廳電燈",
+                            onValueChange = { v -> onUpdateSmartHomeTile(tile.copy(name = v)) }
+                        )
+                    }
+                }
+                ChipSelectorRow(
+                    label = "圖示",
+                    options = SmartHomeIcon.entries.map { it to it.label },
+                    selected = tile.icon,
+                    onSelect = { ic -> onUpdateSmartHomeTile(tile.copy(icon = ic)) }
+                )
+                DeskTextField(
+                    label = "開啟 Webhook URL（可留空僅本地切換）",
+                    value = tile.onUrl,
+                    placeholder = "http://192.168.1.100:8123/api/services/light/turn_on",
+                    onValueChange = { v -> onUpdateSmartHomeTile(tile.copy(onUrl = v)) }
+                )
+                DeskTextField(
+                    label = "關閉 Webhook URL（可留空）",
+                    value = tile.offUrl,
+                    placeholder = "http://192.168.1.100:8123/api/services/light/turn_off",
+                    onValueChange = { v -> onUpdateSmartHomeTile(tile.copy(offUrl = v)) }
+                )
+            }
         }
     }
 

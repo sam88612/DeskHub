@@ -105,6 +105,7 @@ class MainActivity : ComponentActivity() {
                 val partialTranscript by viewModel.partialTranscript.collectAsState()
                 val webhookLogs by viewModel.webhookLogs.collectAsState()
                 val updateUi by viewModel.updateUi.collectAsState()
+                val weather by viewModel.weatherState.collectAsState()
 
                 var showSettings by remember { mutableStateOf(false) }
 
@@ -190,6 +191,8 @@ class MainActivity : ComponentActivity() {
                         webhookLogs = webhookLogs,
                         updateUi = updateUi,
                         onUpdateSettings = { viewModel.updateSettings(it) },
+                        onSearchWeatherCity = { viewModel.searchAndSetWeatherCity(it) },
+                        onUpdateSmartHomeTile = { viewModel.updateSmartHomeTile(it) },
                         onPickLocalPhotos = {
                             pickMultiplePhotosLauncher.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -243,12 +246,17 @@ class MainActivity : ComponentActivity() {
                         light = light,
                         darkRoom = darkRoom,
                         thermal = thermal,
+                        weather = weather,
                         photos = photos,
                         geminiUi = geminiUi,
                         voiceState = voiceState,
                         partialTranscript = partialTranscript,
                         statusBanner = statusBanner,
                         onSwitchMode = { mode -> viewModel.updateSettings { it.copy(displayMode = mode) } },
+                        onCycleClockStyle = { step -> viewModel.cycleClockStyle(step) },
+                        onCycleRightWidget = { step -> viewModel.cycleRightWidget(step) },
+                        onRefreshWeather = { viewModel.refreshWeather() },
+                        onToggleSmartHomeTile = { tile -> viewModel.toggleSmartHomeTile(tile) },
                         onOpenGemini = {
                             if (hasAudioPermission()) {
                                 viewModel.openGeminiOverlay(startVoiceImmediately = true)

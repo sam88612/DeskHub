@@ -1,5 +1,9 @@
 package com.deskhub.app.ui.desk
 
+import android.app.AlarmManager
+import android.content.Context
+import android.graphics.Paint
+import android.graphics.Typeface
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -18,10 +22,14 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Alarm
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -41,6 +49,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -54,30 +66,37 @@ import com.deskhub.app.data.ClockStyle
 import com.deskhub.app.data.ClockTheme
 import com.deskhub.app.sensor.LightReading
 import kotlinx.coroutines.delay
+import java.time.Instant
 import java.time.LocalDateTime
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
 
-private data class StandByPalette(
+internal data class StandByPalette(
     val gradientTop: Color,
     val gradientBottom: Color,
+    val bubbleLight: Color,
+    val bubbleDark: Color,
     val accent: Color,
     val secondaryText: Color,
     val cardTop: Color,
     val cardBottom: Color
 )
 
-private fun paletteFor(theme: ClockTheme, forceNightRed: Boolean): StandByPalette {
+internal fun paletteFor(theme: ClockTheme, forceNightRed: Boolean): StandByPalette {
     val effective = if (forceNightRed) ClockTheme.NIGHT_RED else theme
     return when (effective) {
         ClockTheme.CLASSIC_WHITE -> StandByPalette(
             gradientTop = Color(0xFFFFFFFF),
             gradientBottom = Color(0xFFD6DCE6),
-            accent = Color(0xFFFF9500), // Apple StandBy Orange
+            bubbleLight = Color(0xFFEFF3FA),
+            bubbleDark = Color(0xFF9AA8BC),
+            accent = Color(0xFFFF9500),
             secondaryText = Color(0xB3FFFFFF),
             cardTop = Color(0xFF1C1C1E),
             cardBottom = Color(0xFF121214)
@@ -85,6 +104,8 @@ private fun paletteFor(theme: ClockTheme, forceNightRed: Boolean): StandByPalett
         ClockTheme.WARM_AMBER -> StandByPalette(
             gradientTop = Color(0xFFFFE1A8),
             gradientBottom = Color(0xFFFF8C42),
+            bubbleLight = Color(0xFFFFB76B),
+            bubbleDark = Color(0xFFD96B27),
             accent = Color(0xFFFF9F0A),
             secondaryText = Color(0xCCFFD29D),
             cardTop = Color(0xFF211A14),
@@ -93,7 +114,9 @@ private fun paletteFor(theme: ClockTheme, forceNightRed: Boolean): StandByPalett
         ClockTheme.OCEAN_BLUE -> StandByPalette(
             gradientTop = Color(0xFFD6F0FF),
             gradientBottom = Color(0xFF5AC8FA),
-            accent = Color(0xFF64D2FF),
+            bubbleLight = Color(0xFF6FA8F5),
+            bubbleDark = Color(0xFF295BB2),
+            accent = Color(0xFFFF9500),
             secondaryText = Color(0xCCAEE4FF),
             cardTop = Color(0xFF131D29),
             cardBottom = Color(0xFF0C121A)
@@ -101,6 +124,8 @@ private fun paletteFor(theme: ClockTheme, forceNightRed: Boolean): StandByPalett
         ClockTheme.NEON_ROSE -> StandByPalette(
             gradientTop = Color(0xFFFFD1E8),
             gradientBottom = Color(0xFFBF5AF2),
+            bubbleLight = Color(0xFFFF7EB6),
+            bubbleDark = Color(0xFF8E3CE0),
             accent = Color(0xFFFF375F),
             secondaryText = Color(0xCCECB8FF),
             cardTop = Color(0xFF211528),
@@ -109,6 +134,8 @@ private fun paletteFor(theme: ClockTheme, forceNightRed: Boolean): StandByPalett
         ClockTheme.NIGHT_RED -> StandByPalette(
             gradientTop = Color(0xFFFF453A),
             gradientBottom = Color(0xFFB71C1C),
+            bubbleLight = Color(0xFFE53935),
+            bubbleDark = Color(0xFF8E1414),
             accent = Color(0xFFFF3B30),
             secondaryText = Color(0xAAFF453A),
             cardTop = Color(0xFF1A0909),
@@ -130,23 +157,52 @@ fun rememberCurrentDateTime(): LocalDateTime {
 }
 
 @Composable
+fun rememberNextSystemAlarmText(): String? {
+    val context = LocalContext.current
+    var alarmText by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            alarmText = queryNextAlarm(context)
+            delay(30_000L)
+        }
+    }
+    return alarmText
+}
+
+private fun queryNextAlarm(context: Context): String? {
+    return runCatching {
+        val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val info = am.nextAlarmClock ?: return null
+        val dt = Instant.ofEpochMilli(info.triggerTime)
+            .atZone(ZoneId.systemDefault())
+            .toLocalDateTime()
+        val period = if (dt.hour < 12) "上午" else "下午"
+        val h12 = dt.hour % 12
+        val hourDisplay = if (h12 == 0) 12 else h12
+        "$period$hourDisplay:%02d".format(dt.minute)
+    }.getOrNull()
+}
+
+@Composable
 fun DeskClockDisplay(
     style: ClockStyle,
     theme: ClockTheme,
     isNightRedActive: Boolean,
     use24Hour: Boolean,
     showSeconds: Boolean,
+    showNextAlarm: Boolean,
     battery: BatteryState,
     light: LightReading,
     compact: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val now = rememberCurrentDateTime()
+    val nextAlarm = if (showNextAlarm) rememberNextSystemAlarmText() else null
     val palette = remember(theme, isNightRedActive) { paletteFor(theme, isNightRedActive) }
 
     val hourStr = if (use24Hour) "%02d".format(now.hour) else {
         val h12 = now.hour % 12
-        "%02d".format(if (h12 == 0) 12 else h12)
+        "%d".format(if (h12 == 0) 12 else h12)
     }
     val minStr = "%02d".format(now.minute)
     val secStr = "%02d".format(now.second)
@@ -156,24 +212,38 @@ fun DeskClockDisplay(
     }
 
     when (style) {
-        ClockStyle.STANDBY_FLOAT -> StandByFloatClock(
+        ClockStyle.STANDBY_BUBBLE -> StandByBubbleClock(
             hour = hourStr,
+            minute = minStr,
+            nextAlarm = nextAlarm,
+            palette = palette,
+            isNightRed = isNightRedActive,
+            modifier = modifier
+        )
+        ClockStyle.STANDBY_SQUARE -> StandBySquareAnalogClock(
+            now = now,
+            palette = palette,
+            modifier = modifier
+        )
+        ClockStyle.STANDBY_ROUND -> StandByRoundAnalogClock(
+            now = now,
+            palette = palette,
+            modifier = modifier
+        )
+        ClockStyle.STANDBY_FLOAT -> StandByFloatClock(
+            hour = "%02d".format(if (use24Hour) now.hour else (now.hour % 12).let { if (it == 0) 12 else it }),
             minute = minStr,
             second = secStr,
             amPm = amPm,
             showSeconds = showSeconds,
             dateStr = dateStr,
+            nextAlarm = nextAlarm,
             palette = palette,
-            modifier = modifier
-        )
-        ClockStyle.STANDBY_ANALOG -> StandByAnalogClock(
-            now = now,
-            dateStr = dateStr,
-            palette = palette,
+            isNightRed = isNightRedActive,
             modifier = modifier
         )
         ClockStyle.FLIP -> StandByFlipClock(
-            hour = hourStr,
+            hour = "%02d".format(if (use24Hour) now.hour else (now.hour % 12).let { if (it == 0) 12 else it }),
             minute = minStr,
             second = secStr,
             amPm = amPm,
@@ -183,7 +253,7 @@ fun DeskClockDisplay(
             modifier = modifier
         )
         ClockStyle.MINIMAL -> MinimalClockView(
-            hour = hourStr,
+            hour = "%02d".format(if (use24Hour) now.hour else (now.hour % 12).let { if (it == 0) 12 else it }),
             minute = minStr,
             second = secStr,
             amPm = amPm,
@@ -196,9 +266,354 @@ fun DeskClockDisplay(
 }
 
 /**
- * iPhone StandBy "Float" inspired clock: bold, full-bleed responsive numerals with warm/cool gradient
- * and zero risk of wrapping or clipping at any screen width.
+ * Image 1 style: Apple StandBy "Float / Bubble" clock — giant chunky overlapping two-tone digits
+ * with floating 3D glossy spherical colon dots and bottom-right next alarm badge.
  */
+@Composable
+private fun StandByBubbleClock(
+    hour: String,
+    minute: String,
+    nextAlarm: String?,
+    palette: StandByPalette,
+    isNightRed: Boolean,
+    modifier: Modifier = Modifier
+) {
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        val totalDigits = hour.length + minute.length
+        val widthFactor = if (totalDigits <= 3) 0.42f else 0.31f
+        val digitSp = min(maxWidth.value * widthFactor, maxHeight.value * 0.78f).coerceIn(64f, 250f).sp
+        val dotSize = (digitSp.value * 0.21f).coerceIn(14f, 44f).dp
+        val dotGap = (digitSp.value * 0.22f).coerceIn(14f, 48f).dp
+
+        val m1 = minute.firstOrNull()?.toString().orEmpty()
+        val m2 = minute.getOrNull(1)?.toString().orEmpty()
+
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                // Hour digits (bright primary bubble tone)
+                Text(
+                    text = hour,
+                    style = TextStyle(
+                        color = palette.bubbleLight,
+                        fontSize = digitSp,
+                        fontWeight = FontWeight.Black,
+                        fontFamily = FontFamily.SansSerif,
+                        letterSpacing = (-digitSp.value * 0.06f).sp,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    maxLines = 1,
+                    softWrap = false
+                )
+
+                // Minute 1st digit (deeper translucent overlapping tone)
+                Text(
+                    text = m1,
+                    style = TextStyle(
+                        color = palette.bubbleDark,
+                        fontSize = digitSp,
+                        fontWeight = FontWeight.Black,
+                        fontFamily = FontFamily.SansSerif,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    modifier = Modifier.offset(x = (-digitSp.value * 0.02f).dp),
+                    maxLines = 1,
+                    softWrap = false
+                )
+
+                // Minute 2nd digit (bright overlapping tone)
+                Text(
+                    text = m2,
+                    style = TextStyle(
+                        color = palette.bubbleLight.copy(alpha = 0.92f),
+                        fontSize = digitSp,
+                        fontWeight = FontWeight.Black,
+                        fontFamily = FontFamily.SansSerif,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    modifier = Modifier.offset(x = (-digitSp.value * 0.08f).dp),
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+
+            // Floating glossy 3D spherical colon dots overlapping between hour & minute
+            val colonShiftX = if (hour.length == 1) (-digitSp.value * 0.24f).dp else (-digitSp.value * 0.03f).dp
+            Column(
+                modifier = Modifier.offset(x = colonShiftX),
+                verticalArrangement = Arrangement.spacedBy(dotGap),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                GlossySphereDot(size = dotSize, isNightRed = isNightRed)
+                GlossySphereDot(size = dotSize, isNightRed = isNightRed)
+            }
+
+            // Next system alarm badge at bottom right (like Image 1: "⏰ 上午6:50")
+            if (!nextAlarm.isNullOrBlank()) {
+                NextAlarmBadge(
+                    alarmText = nextAlarm,
+                    isNightRed = isNightRed,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 18.dp, bottom = 8.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GlossySphereDot(size: Dp, isNightRed: Boolean) {
+    Canvas(modifier = Modifier.size(size)) {
+        val r = this.size.minDimension / 2f
+        val highlightCenter = Offset(r * 0.65f, r * 0.62f)
+        val colors = if (isNightRed) {
+            listOf(Color(0xFFFF7A70), Color(0xFFD32F2F), Color(0xFF7F1010))
+        } else {
+            listOf(Color(0xFFFFFFFF), Color(0xFFD8DEE8), Color(0xFFA7B2C2))
+        }
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = colors,
+                center = highlightCenter,
+                radius = r * 1.35f
+            ),
+            radius = r
+        )
+    }
+}
+
+/**
+ * Image 2, 3, 4 style: Apple StandBy Square Analog Clock — 60 ticks hugging a square frame,
+ * crisp bold 12 / 3 / 6 / 9 numerals, thick rounded white hands, and vivid Apple Orange second hand.
+ */
+@Composable
+private fun StandBySquareAnalogClock(
+    now: LocalDateTime,
+    palette: StandByPalette,
+    modifier: Modifier = Modifier
+) {
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(14.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        val dialSize = (min(maxWidth.value, maxHeight.value) * 0.92f).coerceIn(130f, 360f).dp
+
+        Canvas(modifier = Modifier.size(dialSize)) {
+            val half = size.minDimension / 2f
+            val cx = size.width / 2f
+            val cy = size.height / 2f
+            val outerHalf = half * 0.95f
+
+            // 60 perimeter ticks hugging the square boundary
+            for (i in 0 until 60) {
+                val angle = (i * 6.0 - 90.0) * PI / 180.0
+                val cosA = cos(angle)
+                val sinA = sin(angle)
+                val maxDistX = if (abs(cosA) > 1e-6) outerHalf / abs(cosA) else Double.MAX_VALUE
+                val maxDistY = if (abs(sinA) > 1e-6) outerHalf / abs(sinA) else Double.MAX_VALUE
+                val edgeDist = min(maxDistX, maxDistY).toFloat()
+
+                val isHour = i % 5 == 0
+                val isCardinal = i % 15 == 0
+                val tickLen = when {
+                    isCardinal -> half * 0.14f
+                    isHour -> half * 0.19f
+                    else -> half * 0.085f
+                }
+                val innerDist = (edgeDist - tickLen).coerceAtLeast(half * 0.2f)
+                val strokeW = if (isHour) (half * 0.022f).coerceIn(2.2f, 5.5f) else (half * 0.013f).coerceIn(1.2f, 3.2f)
+                val tickColor = if (isHour) {
+                    palette.gradientTop
+                } else {
+                    palette.gradientTop.copy(alpha = 0.34f)
+                }
+
+                drawLine(
+                    color = tickColor,
+                    start = Offset(cx + (innerDist * cosA).toFloat(), cy + (innerDist * sinA).toFloat()),
+                    end = Offset(cx + (edgeDist * cosA).toFloat(), cy + (edgeDist * sinA).toFloat()),
+                    strokeWidth = strokeW,
+                    cap = StrokeCap.Round
+                )
+            }
+
+            // Bold 12, 3, 6, 9 numerals
+            val numPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = palette.gradientTop.toArgb()
+                textSize = half * 0.30f
+                textAlign = Paint.Align.CENTER
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            }
+            val fm = numPaint.fontMetrics
+            val textOffsetY = -(fm.ascent + fm.descent) / 2f
+            val numDist = half * 0.61f
+
+            drawIntoCanvas { canvas ->
+                canvas.nativeCanvas.drawText("12", cx, cy - numDist + textOffsetY, numPaint)
+                canvas.nativeCanvas.drawText("3", cx + numDist, cy + textOffsetY, numPaint)
+                canvas.nativeCanvas.drawText("6", cx, cy + numDist + textOffsetY, numPaint)
+                canvas.nativeCanvas.drawText("9", cx - numDist, cy + textOffsetY, numPaint)
+            }
+
+            drawStandByHands(
+                now = now,
+                cx = cx,
+                cy = cy,
+                radius = half,
+                handColor = palette.gradientTop,
+                accentColor = palette.accent
+            )
+        }
+    }
+}
+
+/**
+ * Image 3 bottom style: Apple StandBy Round Analog Clock — full 1–12 bold white numerals,
+ * outer minute ticks, crisp white hands, and vivid Apple Orange second hand.
+ */
+@Composable
+private fun StandByRoundAnalogClock(
+    now: LocalDateTime,
+    palette: StandByPalette,
+    modifier: Modifier = Modifier
+) {
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(14.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        val dialSize = (min(maxWidth.value, maxHeight.value) * 0.92f).coerceIn(130f, 360f).dp
+
+        Canvas(modifier = Modifier.size(dialSize)) {
+            val radius = size.minDimension / 2f
+            val cx = size.width / 2f
+            val cy = size.height / 2f
+
+            // 60 circular outer tick marks
+            for (i in 0 until 60) {
+                val angle = (i * 6.0 - 90.0) * PI / 180.0
+                val isHour = i % 5 == 0
+                val outerR = radius * 0.96f
+                val innerR = if (isHour) radius * 0.87f else radius * 0.90f
+                val strokeW = if (isHour) (radius * 0.024f).coerceIn(2.2f, 5.5f) else (radius * 0.013f).coerceIn(1.2f, 3f)
+                val color = if (isHour) palette.gradientTop else palette.gradientTop.copy(alpha = 0.36f)
+                drawLine(
+                    color = color,
+                    start = Offset(cx + (innerR * cos(angle)).toFloat(), cy + (innerR * sin(angle)).toFloat()),
+                    end = Offset(cx + (outerR * cos(angle)).toFloat(), cy + (outerR * sin(angle)).toFloat()),
+                    strokeWidth = strokeW,
+                    cap = StrokeCap.Round
+                )
+            }
+
+            // Bold 1..12 numerals arranged around the dial
+            val numPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = palette.gradientTop.toArgb()
+                textSize = radius * 0.22f
+                textAlign = Paint.Align.CENTER
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            }
+            val fm = numPaint.fontMetrics
+            val textOffsetY = -(fm.ascent + fm.descent) / 2f
+            val numRadius = radius * 0.72f
+
+            drawIntoCanvas { canvas ->
+                for (h in 1..12) {
+                    val angle = (h * 30.0 - 90.0) * PI / 180.0
+                    val x = cx + (numRadius * cos(angle)).toFloat()
+                    val y = cy + (numRadius * sin(angle)).toFloat() + textOffsetY
+                    canvas.nativeCanvas.drawText(h.toString(), x, y, numPaint)
+                }
+            }
+
+            drawStandByHands(
+                now = now,
+                cx = cx,
+                cy = cy,
+                radius = radius,
+                handColor = palette.gradientTop,
+                accentColor = palette.accent
+            )
+        }
+    }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawStandByHands(
+    now: LocalDateTime,
+    cx: Float,
+    cy: Float,
+    radius: Float,
+    handColor: Color,
+    accentColor: Color
+) {
+    val center = Offset(cx, cy)
+    val hourFloat = (now.hour % 12) + now.minute / 60f
+    val minuteFloat = now.minute + now.second / 60f
+    val secondFloat = now.second.toFloat()
+
+    // Hour hand (thick Apple StandBy rounded paddle)
+    val hourAngle = (hourFloat * 30.0 - 90.0) * PI / 180.0
+    drawLine(
+        color = handColor,
+        start = center,
+        end = Offset(
+            cx + (radius * 0.50f * cos(hourAngle)).toFloat(),
+            cy + (radius * 0.50f * sin(hourAngle)).toFloat()
+        ),
+        strokeWidth = (radius * 0.068f).coerceIn(5f, 12f),
+        cap = StrokeCap.Round
+    )
+
+    // Minute hand
+    val minAngle = (minuteFloat * 6.0 - 90.0) * PI / 180.0
+    drawLine(
+        color = handColor,
+        start = center,
+        end = Offset(
+            cx + (radius * 0.78f * cos(minAngle)).toFloat(),
+            cy + (radius * 0.78f * sin(minAngle)).toFloat()
+        ),
+        strokeWidth = (radius * 0.048f).coerceIn(4f, 9f),
+        cap = StrokeCap.Round
+    )
+
+    // Vivid Apple Orange Second Hand with counter-tail
+    val secAngle = (secondFloat * 6.0 - 90.0) * PI / 180.0
+    val tailAngle = secAngle + PI
+    drawLine(
+        color = accentColor,
+        start = Offset(
+            cx + (radius * 0.16f * cos(tailAngle)).toFloat(),
+            cy + (radius * 0.16f * sin(tailAngle)).toFloat()
+        ),
+        end = Offset(
+            cx + (radius * 0.86f * cos(secAngle)).toFloat(),
+            cy + (radius * 0.86f * sin(secAngle)).toFloat()
+        ),
+        strokeWidth = (radius * 0.018f).coerceIn(1.8f, 3.6f),
+        cap = StrokeCap.Round
+    )
+
+    // Center white ring + orange jewel
+    drawCircle(color = handColor, radius = (radius * 0.055f).coerceIn(5f, 10f), center = center)
+    drawCircle(color = accentColor, radius = (radius * 0.038f).coerceIn(3.5f, 7f), center = center)
+    drawCircle(color = Color.Black, radius = (radius * 0.018f).coerceIn(1.8f, 3.5f), center = center)
+}
+
 @Composable
 private fun StandByFloatClock(
     hour: String,
@@ -207,7 +622,9 @@ private fun StandByFloatClock(
     amPm: String,
     showSeconds: Boolean,
     dateStr: String,
+    nextAlarm: String?,
     palette: StandByPalette,
+    isNightRed: Boolean,
     modifier: Modifier = Modifier
 ) {
     BoxWithConstraints(
@@ -231,7 +648,6 @@ private fun StandByFloatClock(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            // Subtle iOS-style uppercase date & day above the clock
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -258,7 +674,6 @@ private fun StandByFloatClock(
 
             Spacer(modifier = Modifier.height(if (isWide) 2.dp else 6.dp))
 
-            // Main StandBy Giant Gradient Numerals
             Row(
                 verticalAlignment = Alignment.Bottom,
                 horizontalArrangement = Arrangement.Center
@@ -291,164 +706,15 @@ private fun StandByFloatClock(
                     )
                 }
             }
-        }
-    }
-}
 
-/**
- * iPhone StandBy Analog Dial: sleek circular clock with crisp hour indices,
- * rounded white hands, and iconic Apple Orange sweep second hand.
- */
-@Composable
-private fun StandByAnalogClock(
-    now: LocalDateTime,
-    dateStr: String,
-    palette: StandByPalette,
-    modifier: Modifier = Modifier
-) {
-    BoxWithConstraints(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(16.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        val dialSize = (min(maxWidth.value, maxHeight.value) * 0.78f).coerceIn(130f, 340f).dp
-
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(dialSize)
-                    .aspectRatio(1f),
-                contentAlignment = Alignment.Center
-            ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val radius = size.minDimension / 2f
-                    val center = Offset(size.width / 2f, size.height / 2f)
-
-                    // Subtle matte dial ring
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(palette.cardTop, Color(0xFF08090C)),
-                            center = center,
-                            radius = radius
-                        ),
-                        radius = radius
-                    )
-                    drawCircle(
-                        color = palette.secondaryText.copy(alpha = 0.16f),
-                        radius = radius - 2f,
-                        style = Stroke(width = 2.dp.toPx())
-                    )
-
-                    // 60 minute & 12 hour tick marks
-                    for (i in 0 until 60) {
-                        val angleRad = (i * 6.0 - 90.0) * PI / 180.0
-                        val isHour = i % 5 == 0
-                        val isMajor = i % 15 == 0
-                        val outerR = radius * 0.89f
-                        val innerR = when {
-                            isMajor -> radius * 0.74f
-                            isHour -> radius * 0.78f
-                            else -> radius * 0.84f
-                        }
-                        val strokeW = when {
-                            isMajor -> 3.6.dp.toPx()
-                            isHour -> 2.4.dp.toPx()
-                            else -> 1.1.dp.toPx()
-                        }
-                        val tickColor = when {
-                            isMajor -> palette.gradientTop
-                            isHour -> palette.gradientTop.copy(alpha = 0.82f)
-                            else -> palette.secondaryText.copy(alpha = 0.28f)
-                        }
-                        drawLine(
-                            color = tickColor,
-                            start = Offset(
-                                center.x + (innerR * cos(angleRad)).toFloat(),
-                                center.y + (innerR * sin(angleRad)).toFloat()
-                            ),
-                            end = Offset(
-                                center.x + (outerR * cos(angleRad)).toFloat(),
-                                center.y + (outerR * sin(angleRad)).toFloat()
-                            ),
-                            strokeWidth = strokeW,
-                            cap = StrokeCap.Round
-                        )
-                    }
-
-                    val hourFloat = (now.hour % 12) + now.minute / 60f
-                    val minuteFloat = now.minute + now.second / 60f
-                    val secondFloat = now.second.toFloat()
-
-                    // Hour hand
-                    val hourAngle = (hourFloat * 30.0 - 90.0) * PI / 180.0
-                    drawLine(
-                        color = palette.gradientTop,
-                        start = center,
-                        end = Offset(
-                            center.x + (radius * 0.48f * cos(hourAngle)).toFloat(),
-                            center.y + (radius * 0.48f * sin(hourAngle)).toFloat()
-                        ),
-                        strokeWidth = 6.dp.toPx(),
-                        cap = StrokeCap.Round
-                    )
-
-                    // Minute hand
-                    val minAngle = (minuteFloat * 6.0 - 90.0) * PI / 180.0
-                    drawLine(
-                        color = palette.gradientBottom,
-                        start = center,
-                        end = Offset(
-                            center.x + (radius * 0.69f * cos(minAngle)).toFloat(),
-                            center.y + (radius * 0.69f * sin(minAngle)).toFloat()
-                        ),
-                        strokeWidth = 4.2.dp.toPx(),
-                        cap = StrokeCap.Round
-                    )
-
-                    // Iconic Apple StandBy Orange Second Hand
-                    val secAngle = (secondFloat * 6.0 - 90.0) * PI / 180.0
-                    val tailAngle = secAngle + PI
-                    drawLine(
-                        color = palette.accent,
-                        start = Offset(
-                            center.x + (radius * 0.16f * cos(tailAngle)).toFloat(),
-                            center.y + (radius * 0.16f * sin(tailAngle)).toFloat()
-                        ),
-                        end = Offset(
-                            center.x + (radius * 0.78f * cos(secAngle)).toFloat(),
-                            center.y + (radius * 0.78f * sin(secAngle)).toFloat()
-                        ),
-                        strokeWidth = 2.dp.toPx(),
-                        cap = StrokeCap.Round
-                    )
-
-                    // Center jewel dot
-                    drawCircle(color = palette.accent, radius = 5.dp.toPx(), center = center)
-                    drawCircle(color = Color.Black, radius = 2.dp.toPx(), center = center)
-                }
+            if (!nextAlarm.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                NextAlarmBadge(alarmText = nextAlarm, isNightRed = isNightRed)
             }
-
-            Spacer(modifier = Modifier.height(10.dp))
-            Text(
-                text = dateStr,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                color = palette.secondaryText,
-                letterSpacing = 0.8.sp,
-                maxLines = 1
-            )
         }
     }
 }
 
-/**
- * Redesigned responsive Flip Clock: computes exact card width/height and font size
- * from available space so digits NEVER wrap onto 2 lines.
- */
 @Composable
 private fun StandByFlipClock(
     hour: String,
@@ -541,7 +807,6 @@ private fun FlipTile(
             maxLines = 1,
             softWrap = false
         )
-        // Subtle matte flip hinge line
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -654,7 +919,112 @@ private fun MinimalClockView(
 }
 
 /**
- * Clean Apple iOS-style vector battery & temperature pill (replaces raw yellow emoji).
+ * Image 1 bottom-right Next System Alarm Badge ("⏰ 上午6:50").
+ */
+@Composable
+fun NextAlarmBadge(
+    alarmText: String,
+    isNightRed: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Alarm,
+            contentDescription = "下一個鬧鐘",
+            tint = if (isNightRed) Color(0xFFFF453A) else Color(0xFFFF5E3A),
+            modifier = Modifier.size(16.dp)
+        )
+        Text(
+            text = alarmText,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (isNightRed) Color(0xCCFF453A) else Color(0xE6FFFFFF),
+            maxLines = 1
+        )
+    }
+}
+
+/**
+ * Image 1 top-right Apple StandBy Circular Green Charging Ring with center lightning bolt.
+ */
+@Composable
+fun StandByBatteryRing(
+    battery: BatteryState,
+    isNightRed: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val pct = battery.levelPercent.coerceIn(0, 100)
+    val ringColor = when {
+        isNightRed -> Color(0xFFFF453A)
+        battery.isCharging -> Color(0xFF4CD964) // Apple StandBy Vibrant Green
+        pct <= 20 -> Color(0xFFFF453A)
+        else -> Color(0xFFE5E5EA)
+    }
+
+    Box(
+        modifier = modifier.size(40.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val strokePx = 4.2.dp.toPx()
+            val inset = strokePx / 2f
+            val arcSize = Size(size.width - strokePx, size.height - strokePx)
+
+            // Subtle dark track circle
+            drawArc(
+                color = ringColor.copy(alpha = 0.22f),
+                startAngle = 0f,
+                sweepAngle = 360f,
+                useCenter = false,
+                topLeft = Offset(inset, inset),
+                size = arcSize,
+                style = Stroke(width = strokePx, cap = StrokeCap.Round)
+            )
+            // Active percentage progress arc
+            drawArc(
+                color = ringColor,
+                startAngle = -90f,
+                sweepAngle = 360f * (pct / 100f),
+                useCenter = false,
+                topLeft = Offset(inset, inset),
+                size = arcSize,
+                style = Stroke(width = strokePx, cap = StrokeCap.Round)
+            )
+
+            // Center crisp green lightning bolt when charging
+            if (battery.isCharging) {
+                val cx = size.width / 2f
+                val cy = size.height / 2f
+                val bolt = Path().apply {
+                    moveTo(cx + 1.5.dp.toPx(), cy - 6.8.dp.toPx())
+                    lineTo(cx - 4.2.dp.toPx(), cy + 0.8.dp.toPx())
+                    lineTo(cx + 0.2.dp.toPx(), cy + 0.8.dp.toPx())
+                    lineTo(cx - 1.5.dp.toPx(), cy + 6.8.dp.toPx())
+                    lineTo(cx + 4.2.dp.toPx(), cy - 0.8.dp.toPx())
+                    lineTo(cx - 0.2.dp.toPx(), cy - 0.8.dp.toPx())
+                    close()
+                }
+                drawPath(path = bolt, color = ringColor)
+            }
+        }
+        if (!battery.isCharging) {
+            Text(
+                text = "$pct",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = ringColor,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+/**
+ * Compact Apple iOS-style vector battery & temperature pill (optional alternative to circular ring).
  */
 @Composable
 fun IosBatteryCapsule(
@@ -666,8 +1036,8 @@ fun IosBatteryCapsule(
     val pct = battery.levelPercent.coerceIn(0, 100)
     val fillColor = when {
         isNightRed -> Color(0xFFFF453A)
-        battery.isCharging -> Color(0xFF30D158) // iOS System Green
-        pct <= 20 -> Color(0xFFFF453A)          // iOS System Red
+        battery.isCharging -> Color(0xFF30D158)
+        pct <= 20 -> Color(0xFFFF453A)
         else -> Color(0xFFE5E5EA)
     }
     val textColor = if (isNightRed) Color(0xCCFF453A) else Color(0xEBFFFFFF)
@@ -682,14 +1052,12 @@ fun IosBatteryCapsule(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(7.dp)
     ) {
-        // Custom vector iOS battery icon with inner charge level + crisp charging bolt
         Canvas(modifier = Modifier.size(width = 25.dp, height = 13.dp)) {
             val bodyW = size.width - 3.dp.toPx()
             val bodyH = size.height
             val strokePx = 1.3.dp.toPx()
             val corner = 3.2.dp.toPx()
 
-            // Outer shell
             drawRoundRect(
                 color = textColor.copy(alpha = 0.55f),
                 topLeft = Offset(0f, 0f),
@@ -697,14 +1065,12 @@ fun IosBatteryCapsule(
                 cornerRadius = CornerRadius(corner, corner),
                 style = Stroke(width = strokePx)
             )
-            // Positive terminal cap
             drawRoundRect(
                 color = textColor.copy(alpha = 0.55f),
                 topLeft = Offset(bodyW + 1.2.dp.toPx(), bodyH * 0.28f),
                 size = Size(1.8.dp.toPx(), bodyH * 0.44f),
                 cornerRadius = CornerRadius(1.dp.toPx(), 1.dp.toPx())
             )
-            // Inner charge fill
             val inset = 2.2.dp.toPx()
             val maxFillW = (bodyW - inset * 2f).coerceAtLeast(0f)
             val fillW = maxFillW * (pct / 100f)
@@ -716,7 +1082,6 @@ fun IosBatteryCapsule(
                     cornerRadius = CornerRadius(1.6.dp.toPx(), 1.6.dp.toPx())
                 )
             }
-            // Minimalist crisp charging bolt inside battery when plugged in
             if (battery.isCharging) {
                 val cx = bodyW * 0.5f
                 val cy = bodyH * 0.5f

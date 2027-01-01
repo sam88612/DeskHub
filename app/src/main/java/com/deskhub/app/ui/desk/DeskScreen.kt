@@ -1,12 +1,15 @@
 package com.deskhub.app.ui.desk
 
 import android.content.res.Configuration
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -39,6 +42,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,6 +53,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -59,11 +64,14 @@ import com.deskhub.app.battery.BatteryState
 import com.deskhub.app.data.DarkSleepMode
 import com.deskhub.app.data.DeskHubSettings
 import com.deskhub.app.data.DisplayMode
+import com.deskhub.app.data.SmartHomeTile
+import com.deskhub.app.data.StandByWidget
 import com.deskhub.app.gemini.VoiceState
 import com.deskhub.app.photos.DeskPhoto
 import com.deskhub.app.sensor.DarkRoomState
 import com.deskhub.app.sensor.LightReading
 import com.deskhub.app.ui.theme.DeskColors
+import com.deskhub.app.weather.WeatherState
 import kotlinx.coroutines.delay
 
 @Composable
@@ -73,12 +81,17 @@ fun DeskScreen(
     light: LightReading,
     darkRoom: DarkRoomState,
     thermal: ThermalProtectionState,
+    weather: WeatherState,
     photos: List<DeskPhoto>,
     geminiUi: GeminiUiState,
     voiceState: VoiceState,
     partialTranscript: String,
     statusBanner: String?,
     onSwitchMode: (DisplayMode) -> Unit,
+    onCycleClockStyle: (Int) -> Unit,
+    onCycleRightWidget: (Int) -> Unit,
+    onRefreshWeather: () -> Unit,
+    onToggleSmartHomeTile: (SmartHomeTile) -> Unit,
     onOpenGemini: () -> Unit,
     onLaunchSystemGemini: () -> Unit,
     onStartVoice: () -> Unit,
@@ -141,16 +154,23 @@ fun DeskScreen(
         ) {
             when (settings.displayMode) {
                 DisplayMode.CLOCK -> {
-                    DeskClockDisplay(
-                        style = settings.clockStyle,
-                        theme = settings.clockTheme,
-                        isNightRedActive = isNightRedActive,
-                        use24Hour = settings.use24HourFormat,
-                        showSeconds = settings.showSeconds,
-                        battery = battery,
-                        light = light,
-                        modifier = Modifier.safeDrawingPadding()
-                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .safeDrawingPadding()
+                            .verticalSwipeStepper(onStep = onCycleClockStyle)
+                    ) {
+                        DeskClockDisplay(
+                            style = settings.clockStyle,
+                            theme = settings.clockTheme,
+                            isNightRedActive = isNightRedActive,
+                            use24Hour = settings.use24HourFormat,
+                            showSeconds = settings.showSeconds,
+                            showNextAlarm = settings.showNextAlarmBadge,
+                            battery = battery,
+                            light = light
+                        )
+                    }
                 }
                 DisplayMode.PHOTO_FRAME -> {
                     PhotoFrameView(
@@ -161,36 +181,24 @@ fun DeskScreen(
                     )
                 }
                 DisplayMode.SPLIT -> {
+                    // Apple StandBy Split Layout: Left = Clock (swipe up/down to switch clock style),
+                    // Right = Swipeable Widget Stack (Weather / Calendar+Lunar / Smart Home 2x2 / Photos)
                     if (isLandscape) {
-                        // Landscape: Apple StandBy 2-widget horizontal layout
                         Row(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .safeDrawingPadding()
-                                .padding(horizontal = 18.dp, vertical = 14.dp),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
+                            // Left: Clock (swipe vertically to switch Square / Round / Bubble / Float / Flip)
                             Box(
                                 modifier = Modifier
-                                    .weight(1.05f)
+                                    .weight(1f)
                                     .fillMaxHeight()
                                     .clip(RoundedCornerShape(28.dp))
-                                    .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(28.dp))
-                            ) {
-                                PhotoFrameView(
-                                    photos = photos,
-                                    intervalSeconds = settings.slideshowIntervalSec,
-                                    showCornerClock = false,
-                                    use24Hour = settings.use24HourFormat
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .weight(0.95f)
-                                    .fillMaxHeight()
-                                    .clip(RoundedCornerShape(28.dp))
-                                    .background(Color(0xFF0A0B0E))
-                                    .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(28.dp))
+                                    .background(Color.Black)
+                                    .verticalSwipeStepper(onStep = onCycleClockStyle)
                             ) {
                                 DeskClockDisplay(
                                     style = settings.clockStyle,
@@ -198,42 +206,46 @@ fun DeskScreen(
                                     isNightRedActive = isNightRedActive,
                                     use24Hour = settings.use24HourFormat,
                                     showSeconds = settings.showSeconds,
+                                    showNextAlarm = settings.showNextAlarmBadge,
                                     battery = battery,
                                     light = light,
                                     compact = true
                                 )
                             }
+
+                            // Right: Swipeable StandBy Widget Stack
+                            StandByRightWidgetStack(
+                                activeWidget = settings.activeRightWidget,
+                                weather = weather,
+                                tiles = settings.smartHomeTiles,
+                                photos = photos,
+                                slideshowIntervalSec = settings.slideshowIntervalSec,
+                                use24Hour = settings.use24HourFormat,
+                                isNightRed = isNightRedActive,
+                                onCycleWidget = onCycleRightWidget,
+                                onRefreshWeather = onRefreshWeather,
+                                onToggleTile = onToggleSmartHomeTile,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                            )
                         }
                     } else {
-                        // Portrait: clean stacked 2-widget vertical layout so neither widget gets squished
+                        // Portrait: Top = Clock, Bottom = Swipeable StandBy Widget Stack
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .safeDrawingPadding()
-                                .padding(start = 16.dp, end = 16.dp, top = 48.dp, bottom = 84.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                                .padding(start = 16.dp, end = 16.dp, top = 50.dp, bottom = 84.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .weight(1f)
+                                    .weight(0.95f)
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(28.dp))
-                                    .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(28.dp))
-                            ) {
-                                PhotoFrameView(
-                                    photos = photos,
-                                    intervalSeconds = settings.slideshowIntervalSec,
-                                    showCornerClock = false,
-                                    use24Hour = settings.use24HourFormat
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .weight(0.92f)
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(28.dp))
-                                    .background(Color(0xFF0A0B0E))
-                                    .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(28.dp))
+                                    .background(Color.Black)
+                                    .verticalSwipeStepper(onStep = onCycleClockStyle)
                             ) {
                                 DeskClockDisplay(
                                     style = settings.clockStyle,
@@ -241,18 +253,35 @@ fun DeskScreen(
                                     isNightRedActive = isNightRedActive,
                                     use24Hour = settings.use24HourFormat,
                                     showSeconds = settings.showSeconds,
+                                    showNextAlarm = settings.showNextAlarmBadge,
                                     battery = battery,
                                     light = light,
                                     compact = true
                                 )
                             }
+
+                            StandByRightWidgetStack(
+                                activeWidget = settings.activeRightWidget,
+                                weather = weather,
+                                tiles = settings.smartHomeTiles,
+                                photos = photos,
+                                slideshowIntervalSec = settings.slideshowIntervalSec,
+                                use24Hour = settings.use24HourFormat,
+                                isNightRed = isNightRedActive,
+                                onCycleWidget = onCycleRightWidget,
+                                onRefreshWeather = onRefreshWeather,
+                                onToggleTile = onToggleSmartHomeTile,
+                                modifier = Modifier
+                                    .weight(1.05f)
+                                    .fillMaxWidth()
+                            )
                         }
                     }
                 }
             }
         }
 
-        // Top Telemetry Bar with proper safe-area padding & sleek iOS battery capsule
+        // Top-Right Telemetry Bar: Apple StandBy Circular Green Ring (Image 1) or iOS Capsule
         Row(
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -283,11 +312,18 @@ fun DeskScreen(
                 )
             }
             if (battery.levelPercent >= 0) {
-                IosBatteryCapsule(
-                    battery = battery,
-                    chargeStopPercent = settings.chargeStopPercent,
-                    isNightRed = isNightRedActive
-                )
+                if (settings.useCircularBatteryRing) {
+                    StandByBatteryRing(
+                        battery = battery,
+                        isNightRed = isNightRedActive
+                    )
+                } else {
+                    IosBatteryCapsule(
+                        battery = battery,
+                        chargeStopPercent = settings.chargeStopPercent,
+                        isNightRed = isNightRedActive
+                    )
+                }
             }
         }
 
@@ -310,7 +346,7 @@ fun DeskScreen(
             }
         }
 
-        // Auto-hiding Floating Bottom Control Dock (safe-area inset + never clips settings button)
+        // Auto-hiding Floating Bottom Control Dock
         AnimatedVisibility(
             visible = showControls && !showBlackoutOverlay && !geminiUi.visible,
             enter = fadeIn(),
@@ -346,7 +382,7 @@ fun DeskScreen(
                 )
                 DockModeButton(
                     icon = Icons.Rounded.Dashboard,
-                    label = "双栏",
+                    label = "雙欄",
                     showLabel = isLandscape,
                     selected = settings.displayMode == DisplayMode.SPLIT,
                     onClick = { onSwitchMode(DisplayMode.SPLIT) }
@@ -354,7 +390,6 @@ fun DeskScreen(
 
                 Spacer(modifier = Modifier.width(2.dp))
 
-                // Prominent Gemini Button
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
@@ -450,6 +485,100 @@ fun DeskScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun StandByRightWidgetStack(
+    activeWidget: StandByWidget,
+    weather: WeatherState,
+    tiles: List<SmartHomeTile>,
+    photos: List<DeskPhoto>,
+    slideshowIntervalSec: Int,
+    use24Hour: Boolean,
+    isNightRed: Boolean,
+    onCycleWidget: (Int) -> Unit,
+    onRefreshWeather: () -> Unit,
+    onToggleTile: (SmartHomeTile) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(28.dp))
+            .background(Color.Black)
+            .verticalSwipeStepper(onStep = onCycleWidget)
+    ) {
+        AnimatedContent(
+            targetState = activeWidget,
+            transitionSpec = { fadeIn() togetherWith fadeOut() },
+            label = "rightWidgetStack"
+        ) { widget ->
+            when (widget) {
+                StandByWidget.WEATHER -> WeatherWidgetCard(
+                    weather = weather,
+                    isNightRed = isNightRed,
+                    onRefresh = onRefreshWeather
+                )
+                StandByWidget.CALENDAR -> CalendarWidgetCard(
+                    isNightRed = isNightRed
+                )
+                StandByWidget.SMART_HOME -> SmartHomeWidgetCard(
+                    tiles = tiles,
+                    isNightRed = isNightRed,
+                    onToggleTile = onToggleTile
+                )
+                StandByWidget.PHOTOS -> PhotoFrameView(
+                    photos = photos,
+                    intervalSeconds = slideshowIntervalSec,
+                    showCornerClock = false,
+                    use24Hour = use24Hour
+                )
+            }
+        }
+
+        // Subtle iOS StandBy vertical page indicator dots on the right edge
+        Column(
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            StandByWidget.entries.forEach { entry ->
+                val isActive = entry == activeWidget
+                Box(
+                    modifier = Modifier
+                        .size(if (isActive) 6.dp else 4.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (isActive) Color.White.copy(alpha = 0.75f)
+                            else Color.White.copy(alpha = 0.20f)
+                        )
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Modifier.verticalSwipeStepper(onStep: (Int) -> Unit): Modifier {
+    var accumulatedDrag by remember { mutableFloatStateOf(0f) }
+    return this.pointerInput(Unit) {
+        detectVerticalDragGestures(
+            onDragStart = { accumulatedDrag = 0f },
+            onDragEnd = {
+                if (accumulatedDrag < -70f) {
+                    onStep(1)
+                } else if (accumulatedDrag > 70f) {
+                    onStep(-1)
+                }
+                accumulatedDrag = 0f
+            },
+            onDragCancel = { accumulatedDrag = 0f },
+            onVerticalDrag = { _, dragAmount ->
+                accumulatedDrag += dragAmount
+            }
+        )
     }
 }
 

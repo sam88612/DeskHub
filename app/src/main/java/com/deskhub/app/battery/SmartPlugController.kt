@@ -54,6 +54,22 @@ class SmartPlugController(
         )
     }
 
+    suspend fun triggerCustomWebhook(
+        actionLabel: String,
+        url: String,
+        method: String,
+        headers: String,
+        body: String
+    ): Boolean {
+        return executeWebhook(
+            actionLabel = actionLabel,
+            url = url.trim(),
+            method = method.trim().uppercase(Locale.US).ifBlank { "POST" },
+            rawHeaders = headers,
+            body = body
+        )
+    }
+
     private suspend fun executeWebhook(
         actionLabel: String,
         url: String,

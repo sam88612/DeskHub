@@ -8,9 +8,12 @@ import com.deskhub.app.battery.BatteryGuardService
 import com.deskhub.app.battery.BatteryState
 import com.deskhub.app.battery.ChargeCommand
 import com.deskhub.app.battery.WebhookLogEntry
+import com.deskhub.app.data.ClockStyle
 import com.deskhub.app.data.DeskHubSettings
 import com.deskhub.app.data.DisplayMode
+import com.deskhub.app.data.SmartHomeTile
 import com.deskhub.app.data.SmartPlugPreset
+import com.deskhub.app.data.StandByWidget
 import com.deskhub.app.gemini.GeminiToolExecutor
 import com.deskhub.app.gemini.VoiceAssistantManager
 import com.deskhub.app.gemini.VoiceState
@@ -19,6 +22,7 @@ import com.deskhub.app.sensor.DarkRoomSleepPolicy
 import com.deskhub.app.sensor.DarkRoomState
 import com.deskhub.app.sensor.LightReading
 import com.deskhub.app.update.ReleaseInfo
+import com.deskhub.app.weather.WeatherState
 import java.io.File
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -74,6 +78,9 @@ class DeskHubViewModel(application: Application) : AndroidViewModel(application)
 
     private val _updateUi = MutableStateFlow(UpdateUiState())
     val updateUi: StateFlow<UpdateUiState> = _updateUi.asStateFlow()
+
+    private val _weatherState = MutableStateFlow(WeatherState())
+    val weatherState: StateFlow<WeatherState> = _weatherState.asStateFlow()
 
     private val _photos = MutableStateFlow<List<DeskPhoto>>(emptyList())
     val photos: StateFlow<List<DeskPhoto>> = _photos.asStateFlow()
@@ -137,6 +144,14 @@ class DeskHubViewModel(application: Application) : AndroidViewModel(application)
             settings.collect { s ->
                 voiceManager.configure(s.speechLanguageTag, s.wakeWords)
                 reloadPhotos(s)
+            }
+        }
+
+        // Periodic live weather refresh (startup + every 30 minutes)
+        viewModelScope.launch {
+            while (true) {
+                refreshWeather()
+                delay(30 * 60 * 1000L)
             }
         }
 
@@ -618,6 +633,102 @@ class DeskHubViewModel(application: Application) : AndroidViewModel(application)
         }.onFailure { ex ->
             _updateUi.value = _updateUi.value.copy(
                 statusMessage = "无法启动系统安装器：${ex.message}"
+            )
+        }
+    }
+
+    // --- Weather & StandBy Widgets & Smart Home ---
+
+    fun refreshWeather() {
+        val s = settings.value
+        _weatherState.value = _weatherState.value.copy(city = s.weatherCity, isLoading = true, error = null)
+        viewModelScope.launch {
+            val res = app.weatherClient.fetchWeather(s.weatherCity, s.weatherLatitude, s.weatherLongitude)
+            res.onSuccess { w ->
+                _weatherState.value = w
+            }.onFailure { ex ->
+                _weatherState.value = _weatherState.value.copy(
+                    city = s.weatherCity,
+                    isLoading = false,
+                    error = "天氣暫時無法更新"
+                )
+            }
+        }
+    }
+
+    fun searchAndSetWeatherCity(query: String) {
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) return
+        viewModelScope.launch {
+            showBanner("正在搜尋城市「$trimmed」...")
+            val res = app.weatherClient.searchCity(trimmed)
+            res.onSuccess { city ->
+                settingsRepo.update { s ->
+                    s.copy(
+                        weatherCity = city.name,
+                        weatherLatitude = city.latitude,
+                        weatherLongitude = city.longitude
+                    )
+                }
+                val weatherRes = app.weatherClient.fetchWeather(city.name, city.latitude, city.longitude)
+                weatherRes.onSuccess { _weatherState.value = it }
+                showBanner("已切換天氣地區：${city.name}")
+            }.onFailure { ex ->
+                showBanner(ex.message ?: "找不到該城市")
+            }
+        }
+    }
+
+    fun cycleRightWidget(step: Int) {
+        val all = StandByWidget.entries
+        val idx = all.indexOf(settings.value.activeRightWidget).coerceAtLeast(0)
+        val next = all[(idx + step + all.size) % all.size]
+        updateSettings { it.copy(activeRightWidget = next) }
+        showBanner("右側卡片：${next.label}")
+    }
+
+    fun cycleClockStyle(step: Int) {
+        val all = ClockStyle.entries
+        val idx = all.indexOf(settings.value.clockStyle).coerceAtLeast(0)
+        val next = all[(idx + step + all.size) % all.size]
+        updateSettings { it.copy(clockStyle = next) }
+    }
+
+    fun toggleSmartHomeTile(tile: SmartHomeTile) {
+        val targetOn = !tile.isOn
+        updateSettings { s ->
+            s.copy(
+                smartHomeTiles = s.smartHomeTiles.map {
+                    if (it.id == tile.id) it.copy(isOn = targetOn) else it
+                }
+            )
+        }
+        val url = if (targetOn) tile.onUrl else tile.offUrl
+        val body = if (targetOn) tile.onBody else tile.offBody
+        val actionText = "${tile.room} ${tile.name} → ${if (targetOn) "開啟" else "關閉"}"
+
+        if (url.isNotBlank()) {
+            viewModelScope.launch {
+                val ok = app.smartPlugController.triggerCustomWebhook(
+                    actionLabel = actionText,
+                    url = url,
+                    method = tile.method,
+                    headers = tile.headers,
+                    body = body
+                )
+                showBanner(if (ok) "已執行：$actionText" else "$actionText（Webhook 請求失敗）")
+            }
+        } else {
+            showBanner(actionText)
+        }
+    }
+
+    fun updateSmartHomeTile(updated: SmartHomeTile) {
+        updateSettings { s ->
+            s.copy(
+                smartHomeTiles = s.smartHomeTiles.map {
+                    if (it.id == updated.id) updated else it
+                }
             )
         }
     }

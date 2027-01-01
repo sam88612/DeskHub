@@ -10,6 +10,7 @@ import com.deskhub.app.photos.GooglePhotosPickerClient
 import com.deskhub.app.photos.PhotoRepository
 import com.deskhub.app.sensor.AmbientLightMonitor
 import com.deskhub.app.update.AppUpdateManager
+import com.deskhub.app.weather.WeatherClient
 
 class DeskHubApplication : Application() {
     lateinit var settingsRepository: SettingsRepository
@@ -30,6 +31,8 @@ class DeskHubApplication : Application() {
         private set
     lateinit var appUpdateManager: AppUpdateManager
         private set
+    lateinit var weatherClient: WeatherClient
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -42,5 +45,6 @@ class DeskHubApplication : Application() {
         photoRepository = PhotoRepository(this, googlePhotosPickerClient)
         geminiApiClient = GeminiApiClient()
         appUpdateManager = AppUpdateManager(this)
+        weatherClient = WeatherClient()
     }
 }
