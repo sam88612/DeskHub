@@ -1,0 +1,300 @@
+package com.deskhub.app
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.browser.customtabs.CustomTabsIntent
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import com.deskhub.app.battery.BatterySettingsHelper
+import com.deskhub.app.data.DarkSleepMode
+import com.deskhub.app.photos.PhotoOrigin
+import com.deskhub.app.ui.desk.DeskScreen
+import com.deskhub.app.ui.settings.SettingsScreen
+import com.deskhub.app.ui.theme.DeskHubTheme
+
+class MainActivity : ComponentActivity() {
+
+    private val viewModel: DeskHubViewModel by viewModels()
+
+    private val pickMultiplePhotosLauncher = registerForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(maxItems = 50)
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            uris.forEach { uri ->
+                runCatching {
+                    contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                }
+            }
+            viewModel.addLocalPhotos(uris)
+        }
+    }
+
+    private val pickFolderLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            runCatching {
+                contentResolver.takePersistableUriPermission(
+                    treeUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            viewModel.setLocalFolder(treeUri)
+        }
+    }
+
+    private val audioPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            viewModel.openGeminiOverlay(startVoiceImmediately = true)
+        } else {
+            viewModel.showBanner("需要麦克风权限才能语音呼叫 Gemini（你仍可使用文字输入或系统 Gemini）")
+            viewModel.openGeminiOverlay(startVoiceImmediately = false)
+        }
+    }
+
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        viewModel.toggleBackgroundGuardService(true)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableImmersiveFullscreen()
+        handleIntentForOAuth(intent)
+
+        setContent {
+            DeskHubTheme {
+                val settings by viewModel.settings.collectAsState()
+                val battery by viewModel.batteryState.collectAsState()
+                val light by viewModel.lightReading.collectAsState()
+                val darkRoom by viewModel.darkRoomState.collectAsState()
+                val thermal by viewModel.thermalState.collectAsState()
+                val photos by viewModel.photos.collectAsState()
+                val googleStatus by viewModel.googlePhotosStatus.collectAsState()
+                val statusBanner by viewModel.statusBanner.collectAsState()
+                val geminiUi by viewModel.geminiUi.collectAsState()
+                val voiceState by viewModel.voiceState.collectAsState()
+                val partialTranscript by viewModel.partialTranscript.collectAsState()
+                val webhookLogs by viewModel.webhookLogs.collectAsState()
+                val updateUi by viewModel.updateUi.collectAsState()
+
+                var showSettings by remember { mutableStateOf(false) }
+
+                LaunchedEffect(Unit) {
+                    if (settings.autoCheckUpdateOnLaunch) {
+                        viewModel.checkForUpdates(silent = true)
+                    }
+                }
+
+                val config = LocalConfiguration.current
+                val isLandscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+                // Manage orientation lock
+                LaunchedEffect(settings.forceLandscape) {
+                    requestedOrientation = if (settings.forceLandscape) {
+                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    } else {
+                        ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    }
+                }
+
+                // Manage Keep-Screen-On (Landscape / Always) + Dark-Room System Sleep + Thermal Dim/Sleep
+                val systemSleepActive =
+                    (darkRoom.isDarkSleeping && settings.sleepMode == DarkSleepMode.SYSTEM_SCREEN_OFF) ||
+                        (thermal.shouldThermalSleep && settings.sleepMode == DarkSleepMode.SYSTEM_SCREEN_OFF)
+
+                val blackoutDimActive =
+                    (darkRoom.isDarkSleeping && settings.sleepMode == DarkSleepMode.OLED_BLACKOUT) ||
+                        thermal.shouldThermalSleep
+
+                val keepScreenOn = !systemSleepActive &&
+                    ((settings.keepScreenOnInLandscape && isLandscape) || settings.keepScreenOnAlways)
+
+                LaunchedEffect(keepScreenOn, blackoutDimActive, thermal.shouldDimScreen) {
+                    if (keepScreenOn) {
+                        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    } else {
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    }
+
+                    val lp = window.attributes
+                    lp.screenBrightness = when {
+                        blackoutDimActive || systemSleepActive -> 0.01f
+                        thermal.shouldDimScreen -> 0.15f
+                        else -> WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                    }
+                    window.attributes = lp
+                }
+
+                // Re-apply wake word listener when permitted
+                LaunchedEffect(settings.wakeWordEnabled) {
+                    if (settings.wakeWordEnabled && hasAudioPermission()) {
+                        viewModel.voiceManager.setWakeWordListening(true)
+                    } else if (!settings.wakeWordEnabled) {
+                        viewModel.voiceManager.setWakeWordListening(false)
+                    }
+                }
+
+                if (showSettings) {
+                    SettingsScreen(
+                        settings = settings,
+                        battery = battery,
+                        light = light,
+                        localPhotoCount = photos.count { it.origin == PhotoOrigin.LOCAL },
+                        googleCachedPhotoCount = photos.count { it.origin == PhotoOrigin.GOOGLE_PHOTOS },
+                        googlePhotosStatus = googleStatus,
+                        webhookLogs = webhookLogs,
+                        updateUi = updateUi,
+                        onUpdateSettings = { viewModel.updateSettings(it) },
+                        onPickLocalPhotos = {
+                            pickMultiplePhotosLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        onPickLocalFolder = { pickFolderLauncher.launch(null) },
+                        onClearLocalPhotos = { viewModel.clearLocalPhotos() },
+                        onGoogleAuth = { viewModel.startGooglePhotosAuth { url -> openCustomTab(url) } },
+                        onLaunchGooglePicker = { viewModel.launchGooglePhotosPicker { url -> openCustomTab(url) } },
+                        onClearGooglePhotos = { viewModel.clearGooglePhotosCache() },
+                        onDisconnectGoogle = { viewModel.disconnectGooglePhotos() },
+                        onToggleWakeWord = { enabled ->
+                            if (enabled && !hasAudioPermission()) {
+                                audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                viewModel.updateSettings { it.copy(wakeWordEnabled = true) }
+                            } else {
+                                viewModel.setWakeWordEnabled(enabled)
+                            }
+                        },
+                        onLaunchSystemGemini = { viewModel.launchSystemGemini() },
+                        onApplyPlugPreset = { viewModel.applySmartPlugPreset(it) },
+                        onTestPlugOff = { viewModel.testTurnOffPlug() },
+                        onTestPlugOn = { viewModel.testTurnOnPlug() },
+                        onToggleBgService = { enabled ->
+                            if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                                != PackageManager.PERMISSION_GRANTED
+                            ) {
+                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                viewModel.toggleBackgroundGuardService(enabled)
+                            }
+                        },
+                        onOpenSystemBatterySettings = {
+                            val msg = BatterySettingsHelper.openSystemBatteryProtection(this)
+                            viewModel.showBanner(msg)
+                        },
+                        onCheckUpdates = { viewModel.checkForUpdates(silent = false) },
+                        onDownloadAndInstallUpdate = { viewModel.downloadAndInstallUpdate() },
+                        onRetryInstallUpdate = { viewModel.retryInstallDownloadedApk() },
+                        onOpenInstallPermissionSettings = { viewModel.openInstallPermissionSettings() },
+                        onBack = {
+                            showSettings = false
+                            enableImmersiveFullscreen()
+                        }
+                    )
+                } else {
+                    DeskScreen(
+                        settings = settings,
+                        battery = battery,
+                        light = light,
+                        darkRoom = darkRoom,
+                        thermal = thermal,
+                        photos = photos,
+                        geminiUi = geminiUi,
+                        voiceState = voiceState,
+                        partialTranscript = partialTranscript,
+                        statusBanner = statusBanner,
+                        onSwitchMode = { mode -> viewModel.updateSettings { it.copy(displayMode = mode) } },
+                        onOpenGemini = {
+                            if (hasAudioPermission()) {
+                                viewModel.openGeminiOverlay(startVoiceImmediately = true)
+                            } else {
+                                audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        },
+                        onLaunchSystemGemini = { viewModel.launchSystemGemini() },
+                        onStartVoice = {
+                            if (hasAudioPermission()) {
+                                viewModel.voiceManager.startCommandListening()
+                            } else {
+                                audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        },
+                        onSendGeminiText = { viewModel.sendGeminiPrompt(it) },
+                        onDismissGemini = { viewModel.closeGeminiOverlay() },
+                        onManualSleep = { viewModel.enterManualSleep() },
+                        onWakeFromSleep = { viewModel.wakeScreenTemporarily() },
+                        onOpenSettings = { showSettings = true }
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIntentForOAuth(intent)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) enableImmersiveFullscreen()
+    }
+
+    private fun handleIntentForOAuth(intent: Intent?) {
+        val data: Uri = intent?.data ?: return
+        if (data.scheme == "com.deskhub.app" || data.scheme == "deskhub") {
+            viewModel.handleOAuthRedirect(data)
+        }
+    }
+
+    private fun hasAudioPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun openCustomTab(url: String) {
+        runCatching {
+            CustomTabsIntent.Builder().build().launchUrl(this, Uri.parse(url))
+        }.onFailure {
+            runCatching {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            }
+        }
+    }
+
+    private fun enableImmersiveFullscreen() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+    }
+}
