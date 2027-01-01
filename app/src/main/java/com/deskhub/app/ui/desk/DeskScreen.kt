@@ -6,18 +6,13 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +34,7 @@ import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -79,7 +75,6 @@ import com.deskhub.app.ui.theme.DeskColors
 import com.deskhub.app.weather.WeatherState
 import kotlinx.coroutines.delay
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun DeskScreen(
     settings: DeskHubSettings,
@@ -97,6 +92,7 @@ fun DeskScreen(
     onCycleDisplayPage: (Int) -> Unit,
     onCycleSplitClock: (Int) -> Unit,
     onCycleSplitInfo: (Int) -> Unit,
+    onSwapSplitSides: () -> Unit,
     onCycleFullClock: (Int) -> Unit,
     onCycleClockTheme: () -> Unit,
     onRefreshWeather: () -> Unit,
@@ -148,45 +144,31 @@ fun DeskScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(if (clockEditMode) Color(0xFF1C1C1E) else DeskColors.PureBlack)
-            .pointerInput(clockEditMode, showBlackoutOverlay, geminiUi.visible) {
-                if (clockEditMode || showBlackoutOverlay || geminiUi.visible) return@pointerInput
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    val downPos = down.position
-                    val downTime = System.currentTimeMillis()
-                    val up = waitForUpOrCancellation(pass = PointerEventPass.Final)
-                    if (up != null && !up.isConsumed) {
-                        val dx = up.position.x - downPos.x
-                        val dy = up.position.y - downPos.y
-                        val distSq = dx * dx + dy * dy
-                        val dt = System.currentTimeMillis() - downTime
-                        if (distSq < 900f && dt < 350L) {
-                            showControls = !showControls
-                        }
-                    }
-                }
-            }
             .horizontalSwipeStepper(
                 enabled = !clockEditMode && !showBlackoutOverlay && !geminiUi.visible,
                 onStep = onCycleDisplayPage
             )
-            .combinedClickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = { /* handled reliably by global Final-pass tap observer */ },
-                onLongClick = {
-                    if (settings.displayMode == DisplayMode.CLOCK && !showBlackoutOverlay) {
-                        clockEditMode = true
-                        showControls = false
-                    }
-                }
-            )
     ) {
-        // Main Content Display
+        // Main Content Display — sits behind Top Dock, so any tap on Clock/Weather/Calendar/Photos reliably toggles controls,
+        // and long-press opens the Apple StandBy Live Color & Style Customizer in BOTH Full Clock AND Split Mode!
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .offset(x = shiftX.dp, y = shiftY.dp)
+                .pointerInput(settings.displayMode, clockEditMode, showBlackoutOverlay, geminiUi.visible) {
+                    if (clockEditMode || showBlackoutOverlay || geminiUi.visible) return@pointerInput
+                    detectTapGestures(
+                        onTap = {
+                            showControls = !showControls
+                        },
+                        onLongPress = {
+                            if (settings.displayMode == DisplayMode.CLOCK || settings.displayMode == DisplayMode.SPLIT) {
+                                clockEditMode = true
+                                showControls = false
+                            }
+                        }
+                    )
+                }
         ) {
             when (settings.displayMode) {
                 DisplayMode.CLOCK -> {
@@ -235,65 +217,78 @@ fun DeskScreen(
                 }
 
                 DisplayMode.SPLIT -> {
-                    val clockPane: @Composable (Modifier) -> Unit = { mod ->
-                        SplitClockPane(
-                            style = settings.splitClockStyle,
-                            theme = settings.clockTheme,
-                            use24Hour = settings.use24HourFormat,
-                            showSeconds = settings.showSeconds,
-                            showNextAlarm = settings.showNextAlarmBadge,
-                            isNightRed = isNightRedActive,
-                            onCycleClock = onCycleSplitClock,
-                            showIndicatorDots = showControls,
-                            modifier = mod
-                        )
-                    }
-                    val infoPane: @Composable (Modifier) -> Unit = { mod ->
-                        SplitInfoPane(
-                            widget = settings.splitInfoWidget,
+                    if (clockEditMode) {
+                        StandBySplitCustomizerView(
+                            settings = settings,
                             weather = weather,
-                            tiles = settings.smartHomeTiles,
                             photos = photos,
-                            slideshowIntervalSec = settings.slideshowIntervalSec,
-                            use24Hour = settings.use24HourFormat,
-                            isNightRed = isNightRedActive,
-                            onCycleWidget = onCycleSplitInfo,
-                            onRefreshWeather = onRefreshWeather,
-                            onToggleTile = onToggleSmartHomeTile,
-                            showIndicatorDots = showControls,
-                            modifier = mod
+                            onCycleClock = onCycleSplitClock,
+                            onCycleInfo = onCycleSplitInfo,
+                            onSwapSides = onSwapSplitSides,
+                            onCycleTheme = onCycleClockTheme,
+                            onDone = { clockEditMode = false }
                         )
-                    }
-
-                    if (isLandscape) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            if (settings.swapSplitSides) {
-                                infoPane(Modifier.weight(1f).fillMaxHeight())
-                                clockPane(Modifier.weight(1f).fillMaxHeight())
-                            } else {
-                                clockPane(Modifier.weight(1f).fillMaxHeight())
-                                infoPane(Modifier.weight(1f).fillMaxHeight())
-                            }
-                        }
                     } else {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .safeDrawingPadding()
-                                .padding(start = 16.dp, end = 16.dp, top = 56.dp, bottom = 20.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            if (settings.swapSplitSides) {
-                                infoPane(Modifier.weight(1f).fillMaxWidth())
-                                clockPane(Modifier.weight(1f).fillMaxWidth())
-                            } else {
-                                clockPane(Modifier.weight(1f).fillMaxWidth())
-                                infoPane(Modifier.weight(1f).fillMaxWidth())
+                        val clockPane: @Composable (Modifier) -> Unit = { mod ->
+                            SplitClockPane(
+                                style = settings.splitClockStyle,
+                                theme = settings.clockTheme,
+                                use24Hour = settings.use24HourFormat,
+                                showSeconds = settings.showSeconds,
+                                showNextAlarm = settings.showNextAlarmBadge,
+                                isNightRed = isNightRedActive,
+                                onCycleClock = onCycleSplitClock,
+                                showIndicatorDots = showControls,
+                                modifier = mod
+                            )
+                        }
+                        val infoPane: @Composable (Modifier) -> Unit = { mod ->
+                            SplitInfoPane(
+                                widget = settings.splitInfoWidget,
+                                weather = weather,
+                                tiles = settings.smartHomeTiles,
+                                photos = photos,
+                                slideshowIntervalSec = settings.slideshowIntervalSec,
+                                use24Hour = settings.use24HourFormat,
+                                isNightRed = isNightRedActive,
+                                onCycleWidget = onCycleSplitInfo,
+                                onRefreshWeather = onRefreshWeather,
+                                onToggleTile = onToggleSmartHomeTile,
+                                showIndicatorDots = showControls,
+                                modifier = mod
+                            )
+                        }
+
+                        if (isLandscape) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                if (settings.swapSplitSides) {
+                                    infoPane(Modifier.weight(1f).fillMaxHeight())
+                                    clockPane(Modifier.weight(1f).fillMaxHeight())
+                                } else {
+                                    clockPane(Modifier.weight(1f).fillMaxHeight())
+                                    infoPane(Modifier.weight(1f).fillMaxHeight())
+                                }
+                            }
+                        } else {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .safeDrawingPadding()
+                                    .padding(start = 16.dp, end = 16.dp, top = 56.dp, bottom = 20.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                if (settings.swapSplitSides) {
+                                    infoPane(Modifier.weight(1f).fillMaxWidth())
+                                    clockPane(Modifier.weight(1f).fillMaxWidth())
+                                } else {
+                                    clockPane(Modifier.weight(1f).fillMaxWidth())
+                                    infoPane(Modifier.weight(1f).fillMaxWidth())
+                                }
                             }
                         }
                     }
@@ -580,6 +575,167 @@ private fun StandByClockCustomizerView(
                         .background(if (active) Color.White else Color.White.copy(alpha = 0.28f))
                 )
             }
+        }
+    }
+}
+
+/**
+ * Apple StandBy Long-Press Live Customizer for Split Mode:
+ * Change theme color with the bottom-right color swatch circle, swap Left/Right sides,
+ * or swipe either half vertically to switch clock style / info card, then tap "完成".
+ */
+@Composable
+private fun StandBySplitCustomizerView(
+    settings: DeskHubSettings,
+    weather: WeatherState,
+    photos: List<DeskPhoto>,
+    onCycleClock: (Int) -> Unit,
+    onCycleInfo: (Int) -> Unit,
+    onSwapSides: () -> Unit,
+    onCycleTheme: () -> Unit,
+    onDone: () -> Unit
+) {
+    val swatchColor = when (settings.clockTheme) {
+        ClockTheme.OCEAN_BLUE -> Color(0xFF6CA8FA)
+        ClockTheme.MINT_GREEN -> Color(0xFF87E59D)
+        ClockTheme.WARM_AMBER -> Color(0xFFFF9F0A)
+        ClockTheme.NEON_ROSE -> Color(0xFFFF7EB6)
+        ClockTheme.CLASSIC_WHITE -> Color(0xFFFFFFFF)
+        ClockTheme.NIGHT_RED -> Color(0xFFFF453A)
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF222224))
+            .safeDrawingPadding()
+            .padding(horizontal = 18.dp, vertical = 12.dp)
+    ) {
+        // Top bar: Left "⇄ 左右互換" + Right "完成"
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(Color(0xFF3A3A3C))
+                    .clickable(onClick = onSwapSides)
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.SwapHoriz,
+                    contentDescription = "左右互換",
+                    tint = Color.White,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(5.dp))
+                Text("左右互換", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = Color.White)
+            }
+
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(Color(0xFF48484A))
+                    .clickable(onClick = onDone)
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+            ) {
+                Text("完成", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+            }
+        }
+
+        // Centered Live Split Preview Card + Color Swatch Circle
+        Column(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .fillMaxWidth(0.88f)
+                .fillMaxHeight(0.76f),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(Color.Black)
+                    .border(1.5.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(26.dp))
+                    .padding(10.dp)
+            ) {
+                val clockPane: @Composable (Modifier) -> Unit = { m ->
+                    SplitClockPane(
+                        style = settings.splitClockStyle,
+                        theme = settings.clockTheme,
+                        use24Hour = settings.use24HourFormat,
+                        showSeconds = settings.showSeconds,
+                        showNextAlarm = settings.showNextAlarmBadge,
+                        isNightRed = false,
+                        onCycleClock = onCycleClock,
+                        showIndicatorDots = true,
+                        modifier = m
+                    )
+                }
+                val infoPane: @Composable (Modifier) -> Unit = { m ->
+                    SplitInfoPane(
+                        widget = settings.splitInfoWidget,
+                        weather = weather,
+                        tiles = settings.smartHomeTiles,
+                        photos = photos,
+                        slideshowIntervalSec = settings.slideshowIntervalSec,
+                        use24Hour = settings.use24HourFormat,
+                        isNightRed = false,
+                        onCycleWidget = onCycleInfo,
+                        onRefreshWeather = {},
+                        onToggleTile = {},
+                        showIndicatorDots = true,
+                        modifier = m
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (settings.swapSplitSides) {
+                        infoPane(Modifier.weight(1f).fillMaxHeight())
+                        clockPane(Modifier.weight(1f).fillMaxHeight())
+                    } else {
+                        clockPane(Modifier.weight(1f).fillMaxHeight())
+                        infoPane(Modifier.weight(1f).fillMaxHeight())
+                    }
+                }
+
+                // Bottom-right Color Swatch Circle button
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(8.dp)
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xCC636366))
+                        .clickable(onClick = onCycleTheme),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .background(swatchColor)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = "${settings.splitClockStyle.label} + ${settings.splitInfoWidget.label}  ·  ${settings.clockTheme.label}（點圓圈換色）",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = Color(0xCCFFFFFF)
+            )
         }
     }
 }

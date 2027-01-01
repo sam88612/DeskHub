@@ -304,6 +304,7 @@ class MainActivity : ComponentActivity() {
                         onCycleDisplayPage = { step -> viewModel.cycleDisplayPage(step) },
                         onCycleSplitClock = { step -> viewModel.cycleSplitClock(step) },
                         onCycleSplitInfo = { step -> viewModel.cycleSplitInfoWidget(step) },
+                        onSwapSplitSides = { viewModel.swapSplitSides() },
                         onCycleFullClock = { step -> viewModel.cycleFullClockStyle(step) },
                         onCycleClockTheme = { viewModel.cycleClockTheme() },
                         onRefreshWeather = { viewModel.refreshWeather() },

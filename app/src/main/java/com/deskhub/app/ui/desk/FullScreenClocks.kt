@@ -132,7 +132,7 @@ private fun CompactDigitalTallClock(
         modifier = modifier
             .fillMaxSize()
             .background(Color.Black)
-            .padding(horizontal = 8.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
@@ -141,36 +141,12 @@ private fun CompactDigitalTallClock(
                 .weight(1f)
                 .fillMaxSize()
         ) {
-            val timeText = "$hour:$minute"
-            val h = size.height
-            val w = size.width
-            val stretchY = 1.38f
-            val squeezeX = 0.66f
-            val fontSizePx = min(
-                (h * 0.90f) / stretchY,
-                w / (timeText.length * 0.48f * squeezeX)
-            ).coerceIn(54f, h * 0.85f)
-
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = digitColor.toArgb()
-                textSize = fontSizePx
-                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-                textAlign = Paint.Align.CENTER
-                style = Paint.Style.FILL_AND_STROKE
-                strokeWidth = fontSizePx * 0.048f
-                strokeJoin = Paint.Join.ROUND
-                strokeCap = Paint.Cap.ROUND
-            }
-            val fm = paint.fontMetrics
-            val baseline = h / 2f - (fm.ascent + fm.descent) / 2f
-            drawIntoCanvas { canvas ->
-                val nc = canvas.nativeCanvas
-                nc.save()
-                nc.scale(squeezeX, stretchY, w / 2f, h / 2f)
-                nc.drawText(timeText, w / 2f, baseline, paint)
-                nc.restore()
-            }
+            drawStandByTallDigitalTime(
+                timeText = "$hour:$minute",
+                color = digitColor
+            )
         }
+        Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = dateStr,
             fontSize = 13.sp,
@@ -378,32 +354,17 @@ private fun DigitalTallStandByClock(
             modifier = Modifier.fillMaxSize(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Left: Tall condensed bold digits drawn on Canvas for authentic Apple StandBy aspect ratio
+            // Left: Custom uniform-stroke Apple SF Compact Rounded tall digital numerals (matches "1:34" & "11:50")
             Canvas(
                 modifier = Modifier
                     .weight(if (isWide) 0.72f else 0.66f)
                     .fillMaxHeight()
+                    .padding(vertical = 8.dp)
             ) {
-                val timeText = "$hour:$minute"
-                val h = size.height
-                val w = size.width
-                val fontSizePx = min(h * 0.86f, w / (timeText.length * 0.44f)).coerceIn(80f, h * 0.92f)
-                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = digitColor.toArgb()
-                    textSize = fontSizePx
-                    textScaleX = 0.70f // Tall condensed StandBy Digital look
-                    typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-                    textAlign = Paint.Align.CENTER
-                    style = Paint.Style.FILL_AND_STROKE
-                    strokeWidth = fontSizePx * 0.032f
-                    strokeJoin = Paint.Join.ROUND
-                    strokeCap = Paint.Cap.ROUND
-                }
-                val fm = paint.fontMetrics
-                val baseline = h / 2f - (fm.ascent + fm.descent) / 2f
-                drawIntoCanvas { canvas ->
-                    canvas.nativeCanvas.drawText(timeText, w / 2f, baseline, paint)
-                }
+                drawStandByTallDigitalTime(
+                    timeText = "$hour:$minute",
+                    color = digitColor
+                )
             }
 
             Spacer(modifier = Modifier.width(12.dp))
@@ -781,3 +742,203 @@ private fun FloatBubbleStandByClock(
         }
     }
 }
+
+/**
+ * Custom uniform-stroke condensed rounded vector numerals (0-9 & ':') matching Apple StandBy's
+ * SF Compact Rounded Digital clock ("1:34", "11:50") — equal vertical & horizontal stroke weights,
+ * tall stadium proportions, smooth rounded arches, and crisp circular colon dots.
+ */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawStandByTallDigitalTime(
+    timeText: String,
+    color: Color
+) {
+    val chars = timeText.toCharArray()
+    if (chars.isEmpty()) return
+
+    // Relative width units per character (digit = 1.0, '1' = 0.62, ':' = 0.42)
+    fun charUnit(ch: Char): Float = when (ch) {
+        ':' -> 0.42f
+        '1' -> 0.62f
+        else -> 1.0f
+    }
+
+    val gapUnit = 0.24f
+    val totalUnits = chars.sumOf { charUnit(it).toDouble() }.toFloat() + gapUnit * (chars.size - 1)
+
+    // Target tall condensed aspect ratio: glyph height / glyph width ~= 2.55
+    val maxH = size.height * 0.90f
+    val maxW = size.width * 0.96f
+    val unitWFromWidth = maxW / totalUnits
+    val unitWFromHeight = maxH / 2.55f
+    val unitW = min(unitWFromWidth, unitWFromHeight)
+    val glyphH = (unitW * 2.55f).coerceAtMost(maxH)
+    val strokeW = (unitW * 0.24f).coerceIn(5f, 38f)
+
+    val totalW = totalUnits * unitW
+    var cursorX = (size.width - totalW) / 2f
+    val topY = (size.height - glyphH) / 2f
+
+    val strokeStyle = Stroke(
+        width = strokeW,
+        cap = StrokeCap.Round,
+        join = androidx.compose.ui.graphics.StrokeJoin.Round
+    )
+
+    chars.forEach { ch ->
+        val cw = charUnit(ch) * unitW
+        if (ch == ':') {
+            val cx = cursorX + cw / 2f
+            val dotR = strokeW * 0.62f
+            drawCircle(color = color, radius = dotR, center = Offset(cx, topY + glyphH * 0.34f))
+            drawCircle(color = color, radius = dotR, center = Offset(cx, topY + glyphH * 0.66f))
+        } else {
+            drawStandByGlyph(
+                ch = ch,
+                left = cursorX + strokeW * 0.5f,
+                top = topY + strokeW * 0.5f,
+                w = (cw - strokeW).coerceAtLeast(4f),
+                h = (glyphH - strokeW).coerceAtLeast(8f),
+                color = color,
+                stroke = strokeStyle
+            )
+        }
+        cursorX += cw + gapUnit * unitW
+    }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawStandByGlyph(
+    ch: Char,
+    left: Float,
+    top: Float,
+    w: Float,
+    h: Float,
+    color: Color,
+    stroke: Stroke
+) {
+    val right = left + w
+    val bottom = top + h
+    val midX = left + w * 0.5f
+    val midY = top + h * 0.5f
+    val r = w * 0.48f
+
+    when (ch) {
+        '0' -> {
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(left, top),
+                size = androidx.compose.ui.geometry.Size(w, h),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(r, r),
+                style = stroke
+            )
+        }
+        '1' -> {
+            val stemX = left + w * 0.68f
+            val p = Path().apply {
+                moveTo(left + w * 0.08f, top + h * 0.14f)
+                lineTo(stemX, top)
+                lineTo(stemX, bottom)
+            }
+            drawPath(p, color = color, style = stroke)
+        }
+        '2' -> {
+            val p = Path().apply {
+                moveTo(left, top + r * 0.85f)
+                cubicTo(left, top - r * 0.15f, right, top - r * 0.15f, right, top + r * 0.90f)
+                cubicTo(right, top + h * 0.42f, left + w * 0.18f, top + h * 0.66f, left, bottom)
+                lineTo(right, bottom)
+            }
+            drawPath(p, color = color, style = stroke)
+        }
+        '3' -> {
+            val p = Path().apply {
+                moveTo(left + w * 0.06f, top + r * 0.72f)
+                cubicTo(left + w * 0.06f, top - r * 0.12f, right, top - r * 0.12f, right, top + r * 0.82f)
+                cubicTo(right, midY - h * 0.05f, midX, midY, left + w * 0.36f, midY)
+                cubicTo(midX + w * 0.15f, midY, right, midY + h * 0.05f, right, bottom - r * 0.85f)
+                cubicTo(right, bottom + r * 0.14f, left, bottom + r * 0.14f, left, bottom - r * 0.76f)
+            }
+            drawPath(p, color = color, style = stroke)
+        }
+        '4' -> {
+            val stemX = right - w * 0.16f
+            val barY = top + h * 0.67f
+            val p = Path().apply {
+                moveTo(stemX, bottom)
+                lineTo(stemX, top)
+                lineTo(left, barY)
+                lineTo(right, barY)
+            }
+            drawPath(p, color = color, style = stroke)
+        }
+        '5' -> {
+            val waistY = top + h * 0.43f
+            val p = Path().apply {
+                moveTo(right - w * 0.04f, top)
+                lineTo(left + w * 0.08f, top)
+                lineTo(left + w * 0.04f, waistY)
+                cubicTo(left + w * 0.25f, waistY - h * 0.06f, right, waistY - h * 0.02f, right, waistY + r * 0.95f)
+                lineTo(right, bottom - r * 0.85f)
+                cubicTo(right, bottom + r * 0.14f, left, bottom + r * 0.14f, left, bottom - r * 0.75f)
+            }
+            drawPath(p, color = color, style = stroke)
+        }
+        '6' -> {
+            val loopTop = top + h * 0.44f
+            val p = Path().apply {
+                moveTo(right - w * 0.06f, top + r * 0.65f)
+                cubicTo(right - w * 0.10f, top - r * 0.14f, left, top - r * 0.12f, left, top + r * 0.95f)
+                lineTo(left, bottom - r * 0.85f)
+                cubicTo(left, bottom + r * 0.14f, right, bottom + r * 0.14f, right, bottom - r * 0.85f)
+                lineTo(right, loopTop + r * 0.80f)
+                cubicTo(right, loopTop - r * 0.12f, left, loopTop - r * 0.12f, left, loopTop + r * 0.80f)
+            }
+            drawPath(p, color = color, style = stroke)
+        }
+        '7' -> {
+            val p = Path().apply {
+                moveTo(left, top)
+                lineTo(right, top)
+                cubicTo(right - w * 0.15f, top + h * 0.34f, left + w * 0.35f, top + h * 0.68f, left + w * 0.24f, bottom)
+            }
+            drawPath(p, color = color, style = stroke)
+        }
+        '8' -> {
+            val p = Path().apply {
+                // Upper loop
+                addRoundRect(
+                    androidx.compose.ui.geometry.RoundRect(
+                        left = left + w * 0.04f,
+                        top = top,
+                        right = right - w * 0.04f,
+                        bottom = midY,
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(r * 0.95f, r * 0.95f)
+                    )
+                )
+                // Lower loop
+                addRoundRect(
+                    androidx.compose.ui.geometry.RoundRect(
+                        left = left,
+                        top = midY,
+                        right = right,
+                        bottom = bottom,
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(r, r)
+                    )
+                )
+            }
+            drawPath(p, color = color, style = stroke)
+        }
+        '9' -> {
+            val loopBottom = top + h * 0.56f
+            val p = Path().apply {
+                moveTo(left + w * 0.06f, bottom - r * 0.65f)
+                cubicTo(left + w * 0.10f, bottom + r * 0.14f, right, bottom + r * 0.12f, right, bottom - r * 0.95f)
+                lineTo(right, top + r * 0.85f)
+                cubicTo(right, top - r * 0.14f, left, top - r * 0.14f, left, top + r * 0.85f)
+                lineTo(left, loopBottom - r * 0.80f)
+                cubicTo(left, loopBottom + r * 0.12f, right, loopBottom + r * 0.12f, right, loopBottom - r * 0.80f)
+            }
+            drawPath(p, color = color, style = stroke)
+        }
+    }
+}
+
