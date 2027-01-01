@@ -11,9 +11,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -144,6 +148,24 @@ fun DeskScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(if (clockEditMode) Color(0xFF1C1C1E) else DeskColors.PureBlack)
+            .pointerInput(clockEditMode, showBlackoutOverlay, geminiUi.visible) {
+                if (clockEditMode || showBlackoutOverlay || geminiUi.visible) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    val downPos = down.position
+                    val downTime = System.currentTimeMillis()
+                    val up = waitForUpOrCancellation(pass = PointerEventPass.Final)
+                    if (up != null && !up.isConsumed) {
+                        val dx = up.position.x - downPos.x
+                        val dy = up.position.y - downPos.y
+                        val distSq = dx * dx + dy * dy
+                        val dt = System.currentTimeMillis() - downTime
+                        if (distSq < 900f && dt < 350L) {
+                            showControls = !showControls
+                        }
+                    }
+                }
+            }
             .horizontalSwipeStepper(
                 enabled = !clockEditMode && !showBlackoutOverlay && !geminiUi.visible,
                 onStep = onCycleDisplayPage
@@ -151,9 +173,7 @@ fun DeskScreen(
             .combinedClickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = {
-                    if (!clockEditMode) showControls = !showControls
-                },
+                onClick = { /* handled reliably by global Final-pass tap observer */ },
                 onLongClick = {
                     if (settings.displayMode == DisplayMode.CLOCK && !showBlackoutOverlay) {
                         clockEditMode = true
@@ -171,7 +191,6 @@ fun DeskScreen(
             when (settings.displayMode) {
                 DisplayMode.CLOCK -> {
                     if (clockEditMode) {
-                        // Apple StandBy Long-Press Live Customizer (exact UX from Image 2 & Image 6!)
                         StandByClockCustomizerView(
                             style = settings.fullClockStyle,
                             theme = settings.clockTheme,
@@ -225,6 +244,7 @@ fun DeskScreen(
                             showNextAlarm = settings.showNextAlarmBadge,
                             isNightRed = isNightRedActive,
                             onCycleClock = onCycleSplitClock,
+                            showIndicatorDots = showControls,
                             modifier = mod
                         )
                     }
@@ -240,6 +260,7 @@ fun DeskScreen(
                             onCycleWidget = onCycleSplitInfo,
                             onRefreshWeather = onRefreshWeather,
                             onToggleTile = onToggleSmartHomeTile,
+                            showIndicatorDots = showControls,
                             modifier = mod
                         )
                     }
@@ -264,7 +285,7 @@ fun DeskScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .safeDrawingPadding()
-                                .padding(start = 16.dp, end = 16.dp, top = 50.dp, bottom = 84.dp),
+                                .padding(start = 16.dp, end = 16.dp, top = 56.dp, bottom = 20.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             if (settings.swapSplitSides) {
@@ -319,15 +340,15 @@ fun DeskScreen(
             }
         }
 
-        // Floating toast banner
+        // Floating toast banner (placed below top bar so it never collides with top controls)
         AnimatedVisibility(
             visible = statusBanner != null && !clockEditMode,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
-                .align(Alignment.TopCenter)
+                .align(Alignment.BottomCenter)
                 .safeDrawingPadding()
-                .padding(top = 12.dp, start = 16.dp, end = 16.dp)
+                .padding(bottom = 16.dp, start = 16.dp, end = 16.dp)
         ) {
             statusBanner?.let { msg ->
                 StatusPill(
@@ -338,22 +359,22 @@ fun DeskScreen(
             }
         }
 
-        // Auto-hiding Floating Bottom Control Dock (4 clean buttons: Clock, Photos, Split, Settings — never scrolls)
+        // Auto-hiding Floating TOP Control Dock (4 clean buttons at top-center so it NEVER covers the clock!)
         AnimatedVisibility(
             visible = showControls && !clockEditMode && !showBlackoutOverlay && !geminiUi.visible,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
-                .align(Alignment.BottomCenter)
+                .align(Alignment.TopCenter)
                 .safeDrawingPadding()
-                .padding(horizontal = 16.dp, vertical = 14.dp)
+                .padding(top = 8.dp, start = 12.dp, end = 12.dp)
         ) {
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
-                    .background(Color(0xE814161D))
-                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(50))
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                    .background(Color(0xEB14161D))
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(50))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {

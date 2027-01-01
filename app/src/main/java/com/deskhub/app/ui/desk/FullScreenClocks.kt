@@ -132,7 +132,7 @@ private fun CompactDigitalTallClock(
         modifier = modifier
             .fillMaxSize()
             .background(Color.Black)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 8.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
@@ -144,22 +144,31 @@ private fun CompactDigitalTallClock(
             val timeText = "$hour:$minute"
             val h = size.height
             val w = size.width
-            val fontSizePx = min(h * 0.78f, w / (timeText.length * 0.44f)).coerceIn(64f, h * 0.86f)
+            val stretchY = 1.38f
+            val squeezeX = 0.66f
+            val fontSizePx = min(
+                (h * 0.90f) / stretchY,
+                w / (timeText.length * 0.48f * squeezeX)
+            ).coerceIn(54f, h * 0.85f)
+
             val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = digitColor.toArgb()
                 textSize = fontSizePx
-                textScaleX = 0.72f
                 typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
                 textAlign = Paint.Align.CENTER
                 style = Paint.Style.FILL_AND_STROKE
-                strokeWidth = fontSizePx * 0.032f
+                strokeWidth = fontSizePx * 0.048f
                 strokeJoin = Paint.Join.ROUND
                 strokeCap = Paint.Cap.ROUND
             }
             val fm = paint.fontMetrics
             val baseline = h / 2f - (fm.ascent + fm.descent) / 2f
             drawIntoCanvas { canvas ->
-                canvas.nativeCanvas.drawText(timeText, w / 2f, baseline, paint)
+                val nc = canvas.nativeCanvas
+                nc.save()
+                nc.scale(squeezeX, stretchY, w / 2f, h / 2f)
+                nc.drawText(timeText, w / 2f, baseline, paint)
+                nc.restore()
             }
         }
         Text(
@@ -673,8 +682,12 @@ private fun FloatBubbleStandByClock(
             val w = size.width
             val h = size.height
             val digitCount = hChars.size + 2
-            val fontSizePx = min(w / (digitCount * 0.64f), h * 0.88f).coerceIn(85f, h * 0.94f)
-            val roundStrokePx = fontSizePx * 0.095f
+            val stretchY = 1.24f
+            val fontSizePx = min(
+                w / (digitCount * 0.56f),
+                (h * 0.92f) / stretchY
+            ).coerceIn(68f, h * 0.88f)
+            val roundStrokePx = fontSizePx * 0.115f
             val baseTypeface = Typeface.create("sans-serif", Typeface.BOLD)
 
             fun makeBubblePaint(colorInt: Int, blendScreen: Boolean = false): Paint =
@@ -697,7 +710,7 @@ private fun FloatBubbleStandByClock(
 
             val fm = pDark.fontMetrics
             val baselineY = h / 2f - (fm.ascent + fm.descent) / 2f
-            val stepX = fontSizePx * 0.52f
+            val stepX = fontSizePx * 0.51f
             val totalSpan = stepX * (digitCount - 1)
             val startX = w / 2f - totalSpan / 2f
 
@@ -717,12 +730,12 @@ private fun FloatBubbleStandByClock(
 
             drawIntoCanvas { canvas ->
                 val nc = canvas.nativeCanvas
-                // Use offscreen layer so PorterDuff.Mode.SCREEN blends digits cleanly against black
                 val saveLayer = nc.saveLayer(0f, 0f, w, h, null)
                 digits.forEachIndexed { idx, d ->
                     val cx = startX + idx * stepX
                     val cy = baselineY + d.yShift
                     nc.save()
+                    nc.scale(1.0f, stretchY, cx, h / 2f)
                     nc.rotate(d.tilt, cx, h / 2f)
                     nc.drawText(d.ch, cx, cy, d.paint)
                     nc.restore()
@@ -732,8 +745,8 @@ private fun FloatBubbleStandByClock(
 
             // Floating 3D glossy spherical colon dots
             val colonX = startX + (hChars.size - 0.50f) * stepX
-            val sphereR = (fontSizePx * 0.115f).coerceIn(10f, 50f)
-            val dotOffsetY = fontSizePx * 0.19f
+            val sphereR = (fontSizePx * 0.135f).coerceIn(10f, 52f)
+            val dotOffsetY = fontSizePx * 0.24f
             val sphereColors = if (isNightRed) {
                 listOf(Color(0xFFFF8A80), Color(0xFFD32F2F), Color(0xFF7B1010))
             } else {

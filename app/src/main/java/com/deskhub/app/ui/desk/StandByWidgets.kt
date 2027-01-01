@@ -68,7 +68,6 @@ fun WeatherWidgetCard(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .clickable(onClick = onRefresh)
             .padding(horizontal = 20.dp, vertical = 14.dp),
         contentAlignment = Alignment.Center
     ) {

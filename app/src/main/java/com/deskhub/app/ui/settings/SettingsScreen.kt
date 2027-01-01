@@ -27,11 +27,13 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material3.Button
@@ -128,6 +130,8 @@ fun SettingsScreen(
     onDownloadAndInstallUpdate: () -> Unit,
     onRetryInstallUpdate: () -> Unit,
     onOpenInstallPermissionSettings: () -> Unit,
+    onCopyApkLink: () -> Unit,
+    onShareApp: () -> Unit,
     onBack: () -> Unit
 ) {
     var activeTab by remember { mutableStateOf(SettingsTab.DISPLAY) }
@@ -274,7 +278,9 @@ fun SettingsScreen(
                     onCheckUpdates = onCheckUpdates,
                     onDownloadAndInstall = onDownloadAndInstallUpdate,
                     onRetryInstall = onRetryInstallUpdate,
-                    onOpenPermissionSettings = onOpenInstallPermissionSettings
+                    onOpenPermissionSettings = onOpenInstallPermissionSettings,
+                    onCopyApkLink = onCopyApkLink,
+                    onShareApp = onShareApp
                 )
             }
         }
@@ -607,77 +613,36 @@ private fun MediaAndSmartHomeSection(
     onClearGooglePhotos: () -> Unit,
     onDisconnectGoogle: () -> Unit
 ) {
-    // Local & Google Photos
-    SettingsCard(title = "電子相簿來源") {
-        ChipSelectorRow(
-            label = "輪播來源",
-            options = listOf(
-                PhotoSource.ALL to "本地 + Google Photos",
-                PhotoSource.LOCAL_ONLY to "僅本地相冊",
-                PhotoSource.GOOGLE_PHOTOS_ONLY to "僅 Google Photos"
-            ),
-            selected = settings.photoSource,
-            onSelect = { src -> onUpdateSettings { it.copy(photoSource = src) } }
+    var showAdvancedGoogleOAuth by remember { mutableStateOf(false) }
+
+    // Local & Google Photos (Zero-setup Android Cloud Photo Picker first!)
+    SettingsCard(title = "電子相簿（支援 Google 相簿與手機相冊）") {
+        Text(
+            text = "已選照片：${localPhotoCount + googleCachedPhotoCount} 張 · 直接點擊下方按鈕即可透過 Android 原生相簿選取器，一鍵挑選「Google 相簿雲端照片」或手機內照片（免設定 API、免重新登入）。",
+            fontSize = 12.sp,
+            color = DeskColors.TextSecondary,
+            lineHeight = 18.sp
         )
         Spacer(modifier = Modifier.height(10.dp))
-        Text(
-            text = "已選本地照片：$localPhotoCount 張 · Google Photos 緩存：$googleCachedPhotoCount 張",
-            fontSize = 12.sp,
-            color = DeskColors.TextSecondary
-        )
-        Spacer(modifier = Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(
                 onClick = onPickLocalPhotos,
                 colors = ButtonDefaults.buttonColors(containerColor = DeskColors.AccentBlue)
             ) {
-                Text("選本地照片", color = Color(0xFF06101E), fontWeight = FontWeight.SemiBold)
+                Text("從 Google 相簿 / 手機挑選照片", color = Color(0xFF06101E), fontWeight = FontWeight.SemiBold)
             }
             OutlinedButton(onClick = onPickLocalFolder) {
                 Text("綁定資料夾")
             }
-            if (localPhotoCount > 0 || settings.localFolderUri.isNotBlank()) {
-                OutlinedButton(onClick = onClearLocalPhotos) {
-                    Text("清空", color = DeskColors.DangerRed)
-                }
-            }
         }
-        Spacer(modifier = Modifier.height(12.dp))
-        HorizontalDivider(color = DeskColors.DividerSubtle)
-        Spacer(modifier = Modifier.height(10.dp))
-
-        DeskTextField(
-            label = "Google Photos OAuth Client ID（選填）",
-            value = settings.googleOAuthClientId,
-            placeholder = "xxxxx.apps.googleusercontent.com",
-            onValueChange = { v -> onUpdateSettings { it.copy(googleOAuthClientId = v) } }
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                onClick = onGoogleAuth,
-                colors = ButtonDefaults.buttonColors(containerColor = DeskColors.AccentTeal)
-            ) {
-                Text("1. 授權 Google", color = Color(0xFF041C1A), fontWeight = FontWeight.SemiBold)
-            }
-            Button(
-                onClick = onLaunchGooglePicker,
-                enabled = settings.googleAccessToken.isNotBlank(),
-                colors = ButtonDefaults.buttonColors(containerColor = DeskColors.AccentBlue)
-            ) {
-                Text("2. 挑選照片", color = Color(0xFF06101E), fontWeight = FontWeight.SemiBold)
-            }
-            if (googleCachedPhotoCount > 0) {
-                OutlinedButton(onClick = onClearGooglePhotos) { Text("清緩存") }
-            }
-            if (settings.googleAccessToken.isNotBlank()) {
-                OutlinedButton(onClick = onDisconnectGoogle) { Text("斷開", color = DeskColors.DangerRed) }
-            }
-        }
-        if (!googlePhotosStatus.isNullOrBlank()) {
+        if (localPhotoCount > 0 || settings.localFolderUri.isNotBlank()) {
             Spacer(modifier = Modifier.height(6.dp))
-            Text(text = googlePhotosStatus, fontSize = 12.sp, color = DeskColors.AccentBlue)
+            OutlinedButton(onClick = onClearLocalPhotos) {
+                Text("清空已選照片", color = DeskColors.DangerRed)
+            }
         }
+
+        Spacer(modifier = Modifier.height(8.dp))
         SliderRow(
             title = "相簿輪播間隔",
             valueText = "${settings.slideshowIntervalSec} 秒",
@@ -685,6 +650,54 @@ private fun MediaAndSmartHomeSection(
             range = 5f..120f,
             onValueChange = { v -> onUpdateSettings { it.copy(slideshowIntervalSec = v.roundToInt()) } }
         )
+
+        Spacer(modifier = Modifier.height(6.dp))
+        HorizontalDivider(color = DeskColors.DividerSubtle)
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = if (showAdvancedGoogleOAuth) "▲ 收起進階：Google Cloud OAuth API 同步" else "▼ 進階：自訂 Google Cloud OAuth 同步（一般使用者免填）",
+            fontSize = 12.sp,
+            color = DeskColors.TextSecondary,
+            modifier = Modifier
+                .clickable { showAdvancedGoogleOAuth = !showAdvancedGoogleOAuth }
+                .padding(vertical = 4.dp)
+        )
+
+        if (showAdvancedGoogleOAuth) {
+            Spacer(modifier = Modifier.height(8.dp))
+            DeskTextField(
+                label = "Google Photos OAuth Client ID",
+                value = settings.googleOAuthClientId,
+                placeholder = "xxxxx.apps.googleusercontent.com",
+                onValueChange = { v -> onUpdateSettings { it.copy(googleOAuthClientId = v) } }
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = onGoogleAuth,
+                    colors = ButtonDefaults.buttonColors(containerColor = DeskColors.AccentTeal)
+                ) {
+                    Text("1. 授權 Google", color = Color(0xFF041C1A), fontWeight = FontWeight.SemiBold)
+                }
+                Button(
+                    onClick = onLaunchGooglePicker,
+                    enabled = settings.googleAccessToken.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(containerColor = DeskColors.AccentBlue)
+                ) {
+                    Text("2. 挑選照片", color = Color(0xFF06101E), fontWeight = FontWeight.SemiBold)
+                }
+                if (googleCachedPhotoCount > 0) {
+                    OutlinedButton(onClick = onClearGooglePhotos) { Text("清緩存") }
+                }
+                if (settings.googleAccessToken.isNotBlank()) {
+                    OutlinedButton(onClick = onDisconnectGoogle) { Text("斷開", color = DeskColors.DangerRed) }
+                }
+            }
+            if (!googlePhotosStatus.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(text = googlePhotosStatus, fontSize = 12.sp, color = DeskColors.AccentBlue)
+            }
+        }
     }
 
     // Smart Home & Mi Home Guide
@@ -842,10 +855,12 @@ private fun BatteryAndUpdateSection(
     onCheckUpdates: () -> Unit,
     onDownloadAndInstall: () -> Unit,
     onRetryInstall: () -> Unit,
-    onOpenPermissionSettings: () -> Unit
+    onOpenPermissionSettings: () -> Unit,
+    onCopyApkLink: () -> Unit,
+    onShareApp: () -> Unit
 ) {
-    // 1. One-Click GitHub Update right at top of this tab for convenience
-    SettingsCard(title = "GitHub 一鍵線上更新") {
+    // 1. One-Click GitHub Update + Share App right at top of this tab
+    SettingsCard(title = "GitHub 一鍵線上更新與分享") {
         Text(
             text = "目前版本：v${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})",
             fontSize = 14.sp,
@@ -912,6 +927,31 @@ private fun BatteryAndUpdateSection(
         if (!updateUi.statusMessage.isNullOrBlank()) {
             Spacer(modifier = Modifier.height(8.dp))
             Text(text = updateUi.statusMessage, fontSize = 12.sp, color = DeskColors.AccentBlue)
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+        HorizontalDivider(color = DeskColors.DividerSubtle)
+        Spacer(modifier = Modifier.height(10.dp))
+        Text(
+            text = "分享此 App 給朋友（自動複製最新版 APK 下載連結）",
+            fontSize = 12.sp,
+            color = DeskColors.TextSecondary
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(
+                onClick = onCopyApkLink,
+                colors = ButtonDefaults.buttonColors(containerColor = DeskColors.AccentTeal)
+            ) {
+                Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = Color(0xFF041C1A), modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("分享此 App（複製連結）", color = Color(0xFF041C1A), fontWeight = FontWeight.SemiBold)
+            }
+            OutlinedButton(onClick = onShareApp) {
+                Icon(Icons.Rounded.Share, contentDescription = null, tint = DeskColors.AccentBlue, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(5.dp))
+                Text("直接傳送")
+            }
         }
     }
 

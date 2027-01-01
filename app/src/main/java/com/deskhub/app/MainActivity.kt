@@ -264,6 +264,24 @@ class MainActivity : ComponentActivity() {
                         onDownloadAndInstallUpdate = { viewModel.downloadAndInstallUpdate() },
                         onRetryInstallUpdate = { viewModel.retryInstallDownloadedApk() },
                         onOpenInstallPermissionSettings = { viewModel.openInstallPermissionSettings() },
+                        onCopyApkLink = {
+                            val repo = settings.updateRepo.trim().ifBlank { "sam88612/DeskHub" }
+                            val url = "https://github.com/$repo/releases/latest/download/DeskHub-latest.apk"
+                            val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText("DeskHub APK", url))
+                            android.widget.Toast.makeText(this, "已複製 APK 下載連結，可直接貼給朋友！", android.widget.Toast.LENGTH_SHORT).show()
+                            viewModel.showBanner("已複製 APK 下載連結")
+                        },
+                        onShareApp = {
+                            val repo = settings.updateRepo.trim().ifBlank { "sam88612/DeskHub" }
+                            val url = "https://github.com/$repo/releases/latest/download/DeskHub-latest.apk"
+                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, "DeskHub — 舊手機變身 iPhone StandBy 桌面時鐘")
+                                putExtra(Intent.EXTRA_TEXT, "推薦你這個把舊安卓手機變成 iPhone 待機時鐘的 App（DeskHub），點連結直接下載最新版 APK：\n$url")
+                            }
+                            startActivity(Intent.createChooser(sendIntent, "分享 DeskHub 給朋友"))
+                        },
                         onBack = {
                             showSettings = false
                             enableImmersiveFullscreen()
