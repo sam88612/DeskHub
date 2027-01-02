@@ -371,6 +371,16 @@ class MainActivity : ComponentActivity() {
                         onClearToast = { camViewModel.clearToast() },
                         onRotateViewerPreview = { camViewModel.rotateViewerPreview() },
                         onToggleLanDirect = { camViewModel.setLanDirectEnabled(it) },
+                        onToggleMonitorNotification = { enabled ->
+                            camViewModel.setMonitorNotificationEnabled(enabled)
+                            if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                                != PackageManager.PERMISSION_GRANTED
+                            ) {
+                                cameraMonitorPermissionsLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+                            }
+                        },
+                        onOpenNotificationSettings = { openAppNotificationSettings() },
                         onToggleSpeaker = { camViewModel.toggleViewerSpeaker() },
                         onToggleTalk = {
                             val wantTalk = !camUi.talkEnabled
@@ -460,7 +470,8 @@ class MainActivity : ComponentActivity() {
             if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO)
                 != PackageManager.PERMISSION_GRANTED
             ) add(Manifest.permission.RECORD_AUDIO)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            if (camViewModel.uiState.value.monitorNotificationEnabled &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED
             ) add(Manifest.permission.POST_NOTIFICATIONS)
@@ -469,6 +480,15 @@ class MainActivity : ComponentActivity() {
             camViewModel.startCameraHost()
         } else {
             cameraMonitorPermissionsLauncher.launch(needed.toTypedArray())
+        }
+    }
+
+    private fun openAppNotificationSettings() {
+        runCatching {
+            val intent = Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName)
+            }
+            startActivity(intent)
         }
     }
 

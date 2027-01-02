@@ -13,8 +13,8 @@ import org.webrtc.VideoTrack
 
 /**
  * Hardware-accelerated GPU SurfaceViewRenderer for rendering incoming 30 FPS WebRTC VideoTrack.
- * Uses SCALE_ASPECT_FIT and reports live video dimensions (portrait vs landscape) so the viewer
- * never crops a portrait camera into landscape or vice versa.
+ * Uses OpenGL SCALE_ASPECT_FIT (with hardware scaler disabled so SurfaceFlinger never caches
+ * a stale horizontal crop when switching between portrait and landscape).
  */
 @Composable
 fun WebRtcVideoSurface(
@@ -59,13 +59,19 @@ fun WebRtcVideoSurface(
                             val effectiveW = if (rotation % 180 != 0) videoHeight else videoWidth
                             val effectiveH = if (rotation % 180 != 0) videoWidth else videoHeight
                             if (effectiveW > 0 && effectiveH > 0) {
-                                post { onVideoSizeChanged(effectiveW, effectiveH) }
+                                post {
+                                    requestLayout()
+                                    onVideoSizeChanged(effectiveW, effectiveH)
+                                }
                             }
                         }
                     }
                 )
-                setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
-                setEnableHardwareScaler(true)
+                setScalingType(
+                    RendererCommon.ScalingType.SCALE_ASPECT_FIT,
+                    RendererCommon.ScalingType.SCALE_ASPECT_FIT
+                )
+                setEnableHardwareScaler(false)
                 setMirror(false)
                 setZOrderMediaOverlay(false)
                 rendererHolder.value = this

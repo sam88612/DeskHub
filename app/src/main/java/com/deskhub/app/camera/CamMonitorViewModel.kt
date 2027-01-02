@@ -50,6 +50,7 @@ data class CamUiState(
     val speakerEnabled: Boolean = false,
     val talkEnabled: Boolean = false,
     val lanDirectEnabled: Boolean = true,
+    val monitorNotificationEnabled: Boolean = false,
     val viewerRotationDegrees: Int = 0,
     val captures: List<CloudMediaCapture> = emptyList(),
     val isLoadingDevices: Boolean = false,
@@ -62,7 +63,8 @@ class CamMonitorViewModel(application: Application) : AndroidViewModel(applicati
     private val appContext = application.applicationContext
     private val sessionStore = CamSessionStore(appContext)
     private val firebaseClient = CamFirebaseClient(sessionStore)
-    private val viewerRtc = ViewerWebRtcController(appContext, firebaseClient, viewModelScope)
+    private val relayClient = CamRelayClient(firebaseClient)
+    private val viewerRtc = ViewerWebRtcController(appContext, relayClient, viewModelScope)
     private val lanHttpClient = OkHttpClient.Builder()
         .connectTimeout(1500, TimeUnit.MILLISECONDS)
         .readTimeout(4500, TimeUnit.MILLISECONDS)
@@ -77,7 +79,8 @@ class CamMonitorViewModel(application: Application) : AndroidViewModel(applicati
             role = sessionStore.getPreferredRole(),
             deviceId = sessionStore.getOrCreateDeviceId(),
             deviceName = sessionStore.getDeviceName(),
-            lanDirectEnabled = sessionStore.isLanDirectEnabled()
+            lanDirectEnabled = sessionStore.isLanDirectEnabled(),
+            monitorNotificationEnabled = sessionStore.isMonitorNotificationEnabled()
         )
     )
     val uiState: StateFlow<CamUiState> = _uiState.asStateFlow()
@@ -115,7 +118,7 @@ class CamMonitorViewModel(application: Application) : AndroidViewModel(applicati
     fun toggleViewerSpeaker() {
         val enabled = viewerRtc.toggleSpeaker()
         _uiState.update {
-            it.copy(toastMessage = if (enabled) "已開啟現場收音（聽取舊手機聲音）" else "已靜音現場收音")
+            it.copy(toastMessage = if (enabled) "已開啟現場聲音（聽取備用機聲音）" else "已靜音現場聲音")
         }
     }
 
@@ -124,7 +127,7 @@ class CamMonitorViewModel(application: Application) : AndroidViewModel(applicati
         if (ok) {
             _uiState.update {
                 it.copy(
-                    toastMessage = if (enabled) "對講中：正在向舊手機廣播語音" else "已關閉對講麥克風"
+                    toastMessage = if (enabled) "對講中：正在向備用機廣播語音" else "已關閉對講麥克風"
                 )
             }
         }
@@ -168,6 +171,19 @@ class CamMonitorViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun setMonitorNotificationEnabled(enabled: Boolean) {
+        sessionStore.setMonitorNotificationEnabled(enabled)
+        _uiState.update {
+            it.copy(
+                monitorNotificationEnabled = enabled,
+                toastMessage = if (enabled) "已開啟鏡頭運作通知提醒" else "已切換為靜音最小化背景運作"
+            )
+        }
+        if (hostRuntime.value.running) {
+            CameraMonitorService.sendAction(appContext, CameraMonitorService.ACTION_REFRESH_NOTIFICATION)
+        }
+    }
+
     fun rotateViewerPreview() {
         _uiState.update { it.copy(viewerRotationDegrees = (it.viewerRotationDegrees + 90) % 360) }
     }
@@ -188,7 +204,6 @@ class CamMonitorViewModel(application: Application) : AndroidViewModel(applicati
             )
         }
         viewModelScope.launch {
-            firebaseClient.upsertUserProfile()
             if (_uiState.value.role == CamDeviceRole.VIEWER) {
                 refreshDevices()
                 startViewerStreaming()
@@ -255,7 +270,7 @@ class CamMonitorViewModel(application: Application) : AndroidViewModel(applicati
         stopViewerStreaming()
         startViewerStreaming()
         viewModelScope.launch {
-            firebaseClient.pingViewerActive(deviceId)
+            relayClient.pingViewer(deviceId)
             loadCaptures(deviceId)
         }
     }
@@ -264,7 +279,7 @@ class CamMonitorViewModel(application: Application) : AndroidViewModel(applicati
         if (!_uiState.value.session.isSignedIn) return
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingDevices = true) }
-            firebaseClient.listDevices()
+            relayClient.listDevices()
                 .onSuccess { list ->
                     val currentSel = _uiState.value.selectedDeviceId
                     val nextSel = if (currentSel != null && list.any { it.deviceId == currentSel }) {
@@ -281,7 +296,7 @@ class CamMonitorViewModel(application: Application) : AndroidViewModel(applicati
                         )
                     }
                     if (nextSel != null) {
-                        firebaseClient.pingViewerActive(nextSel)
+                        relayClient.pingViewer(nextSel)
                         loadCaptures(nextSel)
                     }
                 }
@@ -300,9 +315,8 @@ class CamMonitorViewModel(application: Application) : AndroidViewModel(applicati
         val targetId = _uiState.value.selectedDeviceId ?: return
         viewModelScope.launch {
             _uiState.update { it.copy(isSendingCommand = true, errorMessage = null) }
-            firebaseClient.sendRemoteCommand(targetId, action)
+            relayClient.sendCommand(targetId, action)
                 .onSuccess {
-                    firebaseClient.pingViewerActive(targetId)
                     if (action == "PAUSE_CAMERA") {
                         viewerRtc.disconnect(notifyRemoteClose = true)
                         lastRtcDeviceId = null
@@ -317,7 +331,7 @@ class CamMonitorViewModel(application: Application) : AndroidViewModel(applicati
                                 toastMessage = "已關閉遠端鏡頭（隱私休眠中）"
                             )
                         }
-                        delay(1200L)
+                        delay(600L)
                         refreshDevices()
                     } else if (action == "RESUME_CAMERA") {
                         lastRtcDeviceId = null
@@ -327,10 +341,11 @@ class CamMonitorViewModel(application: Application) : AndroidViewModel(applicati
                                 devices = cur.devices.map { d ->
                                     if (d.deviceId == targetId) d.copy(cameraPaused = false) else d
                                 },
-                                toastMessage = "正在遠端開啟鏡頭..."
+                                toastMessage = "正在遠端開啟上次使用的鏡頭..."
                             )
                         }
-                        delay(1200L)
+                        // Instant Cloud Run long-poll wakes host in < 100ms, so 450ms is plenty for CameraX rebind!
+                        delay(450L)
                         refreshDevices()
                         viewerRtc.connect(targetId, startTalkingImmediately = false)
                         lastRtcDeviceId = targetId
@@ -342,11 +357,11 @@ class CamMonitorViewModel(application: Application) : AndroidViewModel(applicati
                             )
                         }
                         if (action == "TAKE_PHOTO" || action == "STOP_RECORD") {
-                            delay(1500L)
+                            delay(1400L)
                             loadCaptures(targetId)
                             refreshDevices()
                         } else if (action == "TOGGLE_TORCH" || action == "SWITCH_CAMERA" || action == "START_RECORD") {
-                            delay(900L)
+                            delay(450L)
                             refreshDevices()
                         }
                     }
@@ -373,9 +388,9 @@ class CamMonitorViewModel(application: Application) : AndroidViewModel(applicati
 
     fun deleteDevice(deviceId: String) {
         viewModelScope.launch {
-            firebaseClient.deleteDevice(deviceId)
+            relayClient.deleteDevice(deviceId)
                 .onSuccess {
-                    _uiState.update { it.copy(toastMessage = "已移除雲端裝置紀錄") }
+                    _uiState.update { it.copy(toastMessage = "已移除裝置紀錄") }
                     refreshDevices()
                 }
                 .onFailure { err -> _uiState.update { it.copy(errorMessage = "移除裝置失敗：${err.message}") } }
@@ -420,6 +435,7 @@ class CamMonitorViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private suspend fun loadCaptures(deviceId: String) {
+        // Best-effort Firestore history load; never surface transient quota errors onto live view
         firebaseClient.listCaptures(deviceId).onSuccess { list ->
             _uiState.update { it.copy(captures = list) }
         }
@@ -433,20 +449,17 @@ class CamMonitorViewModel(application: Application) : AndroidViewModel(applicati
             while (isActive) {
                 val sel = _uiState.value.selectedDeviceId
                 if (sel != null) {
-                    firebaseClient.pingViewerActive(sel)
-                    firebaseClient.listDevices().onSuccess { list ->
+                    relayClient.pingViewer(sel)
+                    relayClient.listDevices().onSuccess { list ->
                         _uiState.update { it.copy(devices = list) }
                     }
-                    firebaseClient.listCaptures(sel).onSuccess { caps ->
-                        _uiState.update { it.copy(captures = caps) }
-                    }
                 }
-                delay(7_500L)
+                delay(7_000L)
             }
         }
 
         viewerStreamJob = viewModelScope.launch(Dispatchers.IO) {
-            var lastCloudSeq = -1L
+            var lastCloudSeq = 0L
             var lastLanAttemptMs = 0L
 
             while (isActive) {
@@ -465,7 +478,7 @@ class CamMonitorViewModel(application: Application) : AndroidViewModel(applicati
                     if (_uiState.value.remoteFrameJpeg != null) {
                         _uiState.update { it.copy(remoteFrameJpeg = null, talkEnabled = false) }
                     }
-                    delay(700L)
+                    delay(500L)
                     continue
                 }
 
@@ -510,21 +523,20 @@ class CamMonitorViewModel(application: Application) : AndroidViewModel(applicati
                     }
                 }
 
-                // 2. Fallback: Cloud Turbo Polling (lightweight 480px JPEG every ~140ms while WebRTC handshakes or if strict NAT blocks P2P)
+                // 2. Fallback: Cloud Run Binary HTTPS Long-Poll Stream (~8-12 FPS, 0 Firestore quota!)
                 _uiState.update {
                     if (it.rtcState != ViewerRtcState.CONNECTED && it.transportMode != StreamTransportMode.CLOUD_TURBO) {
                         it.copy(transportMode = StreamTransportMode.CLOUD_TURBO)
                     } else it
                 }
-                firebaseClient.fetchLiveFrame(selId).onSuccess { frame ->
-                    if (frame != null && frame.seq != lastCloudSeq && viewerRtc.rtcState.value != ViewerRtcState.CONNECTED) {
-                        lastCloudSeq = frame.seq
-                        val bytes = runCatching { Base64.decode(frame.frameBase64, Base64.DEFAULT) }.getOrNull()
-                        if (bytes != null && bytes.isNotEmpty()) {
+                relayClient.fetchLiveFrameBytes(selId, afterSeq = lastCloudSeq, waitMs = 3_000L)
+                    .onSuccess { frame ->
+                        if (frame != null && viewerRtc.rtcState.value != ViewerRtcState.CONNECTED) {
+                            lastCloudSeq = frame.seq
                             val nextSeq = localFrameCounter.incrementAndGet()
                             _uiState.update {
                                 it.copy(
-                                    remoteFrameJpeg = bytes,
+                                    remoteFrameJpeg = frame.jpegBytes,
                                     remoteFrameSeq = nextSeq,
                                     transportMode = if (it.rtcState == ViewerRtcState.CONNECTED) {
                                         StreamTransportMode.WEBRTC_30FPS
@@ -535,16 +547,13 @@ class CamMonitorViewModel(application: Application) : AndroidViewModel(applicati
                             }
                         }
                     }
-                }
-                delay(160L)
+                    .onFailure {
+                        delay(400L)
+                    }
             }
         }
     }
 
-    /**
-     * Streams multipart MJPEG frames directly from the old phone over local Wi-Fi.
-     * Returns true if at least one frame was received before disconnect, false if unreachable.
-     */
     private fun runLanMjpegLoop(
         url: String,
         onFrame: (ByteArray) -> Unit

@@ -42,7 +42,7 @@ enum class ViewerRtcState {
  */
 class ViewerWebRtcController(
     private val context: Context,
-    private val firebaseClient: CamFirebaseClient,
+    private val relayClient: CamRelayClient,
     private val scope: CoroutineScope
 ) {
     private val lock = Any()
@@ -241,7 +241,7 @@ class ViewerWebRtcController(
         }
 
         val finalOfferSdp = pc.localDescription?.description ?: offer.description
-        val writeRes = firebaseClient.writeRtcOffer(
+        val writeRes = relayClient.writeRtcOffer(
             deviceId = deviceId,
             sessionId = sessionId,
             offerSdp = finalOfferSdp,
@@ -252,27 +252,37 @@ class ViewerWebRtcController(
             return
         }
 
-        // Poll for Host SDP answer + trickle candidates (up to 14 seconds)
+        // Long-poll for Host SDP answer + trickle candidates (~50ms wakeup, up to 14 seconds)
         var answerApplied = false
+        var lastVersion = 0L
         val deadline = System.currentTimeMillis() + 14_000L
         while (kotlinx.coroutines.currentCoroutineContext().isActive && activeSessionId == sessionId && System.currentTimeMillis() < deadline) {
             if (_rtcState.value == ViewerRtcState.CONNECTED) {
                 break
             }
-            val sig = firebaseClient.fetchRtcSignal(deviceId).getOrNull()
-            if (sig != null && sig.sessionId == sessionId) {
-                if (!answerApplied && sig.state == "answered" && sig.answerSdp.isNotBlank()) {
-                    val remoteAnswer = SessionDescription(SessionDescription.Type.ANSWER, sig.answerSdp)
-                    val res = pc.setRemoteDescriptionSuspend(remoteAnswer)
-                    if (res.isSuccess) {
-                        answerApplied = true
+            val pollRes = relayClient.fetchRtcSignal(
+                deviceId = deviceId,
+                afterRtcVersion = lastVersion,
+                waitMs = 3_500L
+            ).getOrNull()
+            if (pollRes != null) {
+                lastVersion = maxOf(lastVersion, pollRes.rtcVersion)
+                val sig = pollRes.rtc
+                if (sig != null && sig.sessionId == sessionId) {
+                    if (!answerApplied && sig.state == "answered" && sig.answerSdp.isNotBlank()) {
+                        val remoteAnswer = SessionDescription(SessionDescription.Type.ANSWER, sig.answerSdp)
+                        val res = pc.setRemoteDescriptionSuspend(remoteAnswer)
+                        if (res.isSuccess) {
+                            answerApplied = true
+                        }
+                    }
+                    if (answerApplied && sig.hostCandidatesJson.isNotBlank()) {
+                        applyRemoteCandidates(pc, sig.hostCandidatesJson)
                     }
                 }
-                if (answerApplied && sig.hostCandidatesJson.isNotBlank()) {
-                    applyRemoteCandidates(pc, sig.hostCandidatesJson)
-                }
+            } else {
+                delay(250L)
             }
-            delay(if (answerApplied) 550L else 350L)
         }
 
         // If still not connected after timeout, gracefully mark fallback so Cloud/LAN takes over cleanly
@@ -294,10 +304,10 @@ class ViewerWebRtcController(
     private fun scheduleViewerCandidateUpload(deviceId: String) {
         if (candidatePushJob?.isActive == true) return
         candidatePushJob = scope.launch(Dispatchers.IO) {
-            delay(350L)
+            delay(300L)
             val snapshot = synchronized(localCandidates) { localCandidates.toList() }
             if (snapshot.isNotEmpty() && activeDeviceId == deviceId) {
-                firebaseClient.updateRtcViewerCandidates(deviceId, RtcCandidateCodec.encode(snapshot))
+                relayClient.updateRtcViewerCandidates(deviceId, RtcCandidateCodec.encode(snapshot))
             }
         }
     }
@@ -382,7 +392,7 @@ class ViewerWebRtcController(
 
         if (notifyRemoteClose && !closingDevice.isNullOrBlank()) {
             scope.launch(Dispatchers.IO) {
-                firebaseClient.closeRtcSignal(closingDevice)
+                relayClient.closeRtcSignal(closingDevice)
             }
         }
     }

@@ -116,6 +116,8 @@ fun CamMonitorScreen(
     onClearToast: () -> Unit,
     onRotateViewerPreview: () -> Unit = {},
     onToggleLanDirect: (Boolean) -> Unit = {},
+    onToggleMonitorNotification: (Boolean) -> Unit = {},
+    onOpenNotificationSettings: () -> Unit = {},
     onToggleSpeaker: () -> Unit = {},
     onToggleTalk: () -> Unit = {},
     onReconnectWebRtc: () -> Unit = {}
@@ -317,8 +319,50 @@ fun CamMonitorScreen(
                 )
             }
 
-            // Compact LAN Direct Security Toggle Card
+            // Compact Settings Card: Notification Toggle (default OFF) + LAN Direct Toggle
             CamCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "顯示鏡頭運作通知提醒",
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "預設關閉（靜音背景待命）；若通知列仍顯示系統提示，可點下方按鈕直接於系統關閉通知。",
+                            color = Color(0xFF93A1B8),
+                            fontSize = 11.sp,
+                            lineHeight = 16.sp
+                        )
+                    }
+                    Switch(
+                        checked = uiState.monitorNotificationEnabled,
+                        onCheckedChange = onToggleMonitorNotification,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = Color(0xFF0284C7),
+                            uncheckedThumbColor = Color(0xFF94A3B8),
+                            uncheckedTrackColor = Color(0xFF1E293B)
+                        )
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = onOpenNotificationSettings,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("開啟系統通知設定（完全隱藏狀態列通知）", fontSize = 11.sp)
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -388,6 +432,7 @@ private fun CameraHostPanel(
             )
             StatusBadge(
                 text = when {
+                    runtime.cameraPaused -> "鏡頭已休眠"
                     runtime.isRecording -> "REC ${formatDuration(runtime.recordingDurationSec)}"
                     runtime.rtcConnected -> "● 30 FPS 語音中"
                     runtime.viewerWatching -> "● 遠端觀看中"
@@ -395,11 +440,13 @@ private fun CameraHostPanel(
                     else -> "未啟動"
                 },
                 bg = when {
+                    runtime.cameraPaused -> Color(0x33F59E0B)
                     runtime.isRecording -> Color(0x44F43F5E)
                     runtime.running -> Color(0x3334D399)
                     else -> Color(0x3394A3B8)
                 },
                 fg = when {
+                    runtime.cameraPaused -> Color(0xFFFCD34D)
                     runtime.isRecording -> Color(0xFFFDA4AF)
                     runtime.running -> Color(0xFF34D399)
                     else -> Color(0xFF94A3B8)
@@ -430,34 +477,61 @@ private fun CameraHostPanel(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Local Camera Preview Box
+        // Local Camera Preview Box (adapts to portrait/landscape without cropping!)
+        val previewBmp = remember(runtime.latestLocalPreviewJpeg) {
+            runtime.latestLocalPreviewJpeg?.let {
+                runCatching { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }.getOrNull()
+            }
+        }
+        val localAspect = remember(previewBmp?.width, previewBmp?.height) {
+            if (previewBmp != null && previewBmp.width > 0 && previewBmp.height > 0) {
+                (previewBmp.width.toFloat() / previewBmp.height.toFloat()).coerceIn(0.45f, 2.2f)
+            } else {
+                4f / 3f
+            }
+        }
+        val isLocalPortrait = localAspect < 0.95f
+
         Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(14.dp))
-                .background(Color(0xFF04060A))
-                .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(14.dp)),
+            modifier = Modifier.fillMaxWidth(),
             contentAlignment = Alignment.Center
         ) {
-            val previewBmp = remember(runtime.latestLocalPreviewJpeg) {
-                runtime.latestLocalPreviewJpeg?.let {
-                    runCatching { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }.getOrNull()
+            Box(
+                modifier = Modifier
+                    .then(
+                        if (isLocalPortrait) {
+                            Modifier
+                                .heightIn(min = 240.dp, max = 420.dp)
+                                .aspectRatio(localAspect, matchHeightConstraintsFirst = true)
+                        } else {
+                            Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(localAspect)
+                        }
+                    )
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFF04060A))
+                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(14.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                if (previewBmp != null && runtime.running && !runtime.cameraPaused) {
+                    Image(
+                        bitmap = previewBmp,
+                        contentDescription = "本機鏡頭預覽",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Text(
+                        text = when {
+                            runtime.cameraPaused -> "鏡頭已遠端關閉（隱私休眠中）"
+                            runtime.running -> "鏡頭暖機中..."
+                            else -> "按下下方「啟動監視器待命」即可開始"
+                        },
+                        color = Color(0xFF93A1B8),
+                        fontSize = 13.sp
+                    )
                 }
-            }
-            if (previewBmp != null && runtime.running) {
-                Image(
-                    bitmap = previewBmp,
-                    contentDescription = "本機鏡頭預覽",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                Text(
-                    text = if (runtime.running) "鏡頭暖機中..." else "按下下方「啟動監視器待命」即可開始",
-                    color = Color(0xFF93A1B8),
-                    fontSize = 13.sp
-                )
             }
         }
 
@@ -1369,14 +1443,9 @@ private fun FullScreenLiveMonitorOverlay(
                 }
             }
         } else if (showRtcSurface) {
-            val videoMod = if (fullAspect != null) {
-                Modifier.aspectRatio(fullAspect, matchHeightConstraintsFirst = fullAspect < 1f)
-            } else {
-                Modifier.fillMaxSize()
-            }
             WebRtcVideoSurface(
                 videoTrack = remoteVideoTrack,
-                modifier = videoMod,
+                modifier = Modifier.fillMaxSize(),
                 onVideoSizeChanged = { w, h -> fullRtcVideoSize = w to h }
             )
         } else if (frameBmp != null) {

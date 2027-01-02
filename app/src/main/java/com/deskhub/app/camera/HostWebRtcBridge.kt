@@ -35,7 +35,7 @@ import java.util.concurrent.atomic.AtomicLong
  */
 class HostWebRtcBridge(
     private val context: Context,
-    private val firebaseClient: CamFirebaseClient,
+    private val relayClient: CamRelayClient,
     private val scope: CoroutineScope,
     private val onConnectionStateChanged: (connected: Boolean, statusHint: String) -> Unit
 ) {
@@ -99,8 +99,8 @@ class HostWebRtcBridge(
         }
     }
 
-    suspend fun pollAndHandleSignaling(deviceId: String) {
-        val signal = firebaseClient.fetchRtcSignal(deviceId).getOrNull() ?: return
+    suspend fun handleSignal(deviceId: String, signal: RtcSignalSession?) {
+        if (signal == null) return
         val now = System.currentTimeMillis()
 
         // Ignore stale signals older than 45 seconds when not already connected to them
@@ -285,7 +285,7 @@ class HostWebRtcBridge(
 
         val finalSdp = pc.localDescription?.description ?: answer.description
         val candidatesJson = RtcCandidateCodec.encode(localCandidates.toList())
-        firebaseClient.writeRtcAnswer(
+        relayClient.writeRtcAnswer(
             deviceId = deviceId,
             answerSdp = finalSdp,
             hostCandidatesJson = candidatesJson
@@ -311,7 +311,7 @@ class HostWebRtcBridge(
             delay(350L)
             val snapshot = synchronized(localCandidates) { localCandidates.toList() }
             if (snapshot.isNotEmpty() && isActive) {
-                firebaseClient.updateRtcHostCandidates(devId, RtcCandidateCodec.encode(snapshot))
+                relayClient.updateRtcHostCandidates(devId, RtcCandidateCodec.encode(snapshot))
             }
         }
     }
