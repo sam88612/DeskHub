@@ -8,6 +8,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -212,15 +213,14 @@ class CamFirebaseClient(
                 "recordingDurationSec", "lastError", "lastSeenAt", "updatedAt"
             ).joinToString("&") { "updateMask.fieldPaths=$it" }
 
-            val patchUrl = "$docsBaseUrl/users/${session.uid}/devices/$deviceId?$maskParams&currentDocument.exists=true"
-            val patchResp = executeAuthorizedRaw(
+            val docUrl = "$docsBaseUrl/users/${session.uid}/devices/$deviceId"
+            val existingResp = executeAuthorizedRaw(
                 session = session,
-                method = "PATCH",
-                url = patchUrl,
-                bodyJson = buildJsonObject { put("fields", mutableFields) }.toString()
+                method = "GET",
+                url = docUrl
             )
 
-            val responseJson = if (patchResp.code == 404 || patchResp.code == 400) {
+            val responseJson = if (existingResp.code == 404) {
                 // Device does not exist yet — create with immutable fields (ownerId, deviceId, createdAt)
                 val fullFields = buildJsonObject {
                     put("ownerId", fsString(session.uid))
@@ -246,10 +246,15 @@ class CamFirebaseClient(
                     url = "$docsBaseUrl/users/${session.uid}/devices?documentId=$deviceId",
                     bodyJson = buildJsonObject { put("fields", fullFields) }.toString()
                 )
-            } else if (patchResp.isSuccessful) {
-                patchResp.body
+            } else if (existingResp.isSuccessful) {
+                executeAuthorized(
+                    session = session,
+                    method = "PATCH",
+                    url = "$docUrl?$maskParams",
+                    bodyJson = buildJsonObject { put("fields", mutableFields) }.toString()
+                )
             } else {
-                error("同步裝置狀態失敗 (HTTP ${patchResp.code}): ${patchResp.body.take(180)}")
+                error("同步裝置狀態失敗 (HTTP ${existingResp.code}): ${existingResp.body.take(180)}")
             }
 
             parseCameraDevice(json.parseToJsonElement(responseJson).jsonObject)
@@ -296,14 +301,13 @@ class CamFirebaseClient(
         withContext(Dispatchers.IO) {
             runCatching {
                 val session = getValidSession().getOrThrow()
-                val raw = executeAuthorized(
+                val docs = runCollectionQuery(
                     session = session,
-                    method = "GET",
-                    url = "$docsBaseUrl/users/${session.uid}/devices/$deviceId/commands?pageSize=25"
+                    parentDocPath = "users/${session.uid}/devices/$deviceId",
+                    collectionId = "commands",
+                    limit = 25
                 )
-                val obj = json.parseToJsonElement(raw).jsonObject
-                val docs = obj["documents"]?.jsonArray ?: return@runCatching emptyList()
-                docs.mapNotNull { parseRemoteCommand(it.jsonObject) }
+                docs.mapNotNull { parseRemoteCommand(it) }
                     .filter { it.status == "pending" }
                     .sortedBy { it.createdAtMs }
             }
@@ -373,15 +377,14 @@ class CamFirebaseClient(
     suspend fun listDevices(): Result<List<CloudCameraDevice>> = withContext(Dispatchers.IO) {
         runCatching {
             val session = getValidSession().getOrThrow()
-            val raw = executeAuthorized(
+            val docs = runCollectionQuery(
                 session = session,
-                method = "GET",
-                url = "$docsBaseUrl/users/${session.uid}/devices?pageSize=20"
+                parentDocPath = "users/${session.uid}",
+                collectionId = "devices",
+                limit = 20
             )
-            val obj = json.parseToJsonElement(raw).jsonObject
-            val docs = obj["documents"]?.jsonArray ?: return@runCatching emptyList()
             val now = System.currentTimeMillis()
-            docs.mapNotNull { parseCameraDevice(it.jsonObject) }
+            docs.mapNotNull { parseCameraDevice(it) }
                 .sortedWith(
                     compareByDescending<CloudCameraDevice> { it.isEffectivelyOnline(now) }
                         .thenByDescending { it.lastSeenAtMs }
@@ -452,17 +455,45 @@ class CamFirebaseClient(
         withContext(Dispatchers.IO) {
             runCatching {
                 val session = getValidSession().getOrThrow()
-                val raw = executeAuthorized(
+                val docs = runCollectionQuery(
                     session = session,
-                    method = "GET",
-                    url = "$docsBaseUrl/users/${session.uid}/devices/$deviceId/captures?pageSize=20"
+                    parentDocPath = "users/${session.uid}/devices/$deviceId",
+                    collectionId = "captures",
+                    limit = 20
                 )
-                val obj = json.parseToJsonElement(raw).jsonObject
-                val docs = obj["documents"]?.jsonArray ?: return@runCatching emptyList()
-                docs.mapNotNull { parseMediaCapture(it.jsonObject) }
+                docs.mapNotNull { parseMediaCapture(it) }
                     .sortedByDescending { it.createdAtMs }
             }
         }
+
+    private suspend fun runCollectionQuery(
+        session: CamAuthSession,
+        parentDocPath: String,
+        collectionId: String,
+        limit: Int
+    ): List<JsonObject> {
+        val queryBody = buildJsonObject {
+            put(
+                "structuredQuery",
+                buildJsonObject {
+                    put(
+                        "from",
+                        buildJsonArray {
+                            add(buildJsonObject { put("collectionId", JsonPrimitive(collectionId)) })
+                        }
+                    )
+                    put("limit", JsonPrimitive(limit))
+                }
+            )
+        }
+        val raw = executeAuthorized(
+            session = session,
+            method = "POST",
+            url = "$docsBaseUrl/$parentDocPath:runQuery",
+            bodyJson = queryBody.toString()
+        )
+        return parseRunQueryDocuments(raw)
+    }
 
     suspend fun deleteCapture(deviceId: String, captureId: String): Result<Unit> =
         withContext(Dispatchers.IO) {
@@ -511,9 +542,9 @@ class CamFirebaseClient(
         bodyJson: String? = null
     ): RawResponse {
         val first = runRequest(session.idToken, method, url, bodyJson)
-        if (first.code == 401 && session.refreshToken.isNotBlank()) {
+        if ((first.code == 401 || first.code == 403) && session.refreshToken.isNotBlank()) {
             val refreshed = getValidSession(forceRefresh = true).getOrNull()
-            if (refreshed != null) {
+            if (refreshed != null && refreshed.idToken != session.idToken) {
                 return runRequest(refreshed.idToken, method, url, bodyJson)
             }
         }
@@ -582,6 +613,17 @@ class CamFirebaseClient(
         private fun JsonObject.tsMillis(key: String): Long {
             val raw = this[key]?.jsonObject?.get("timestampValue")?.jsonPrimitive?.content ?: return 0L
             return runCatching { Instant.parse(raw).toEpochMilli() }.getOrDefault(0L)
+        }
+
+        private val parserJson = Json { ignoreUnknownKeys = true }
+
+        internal fun parseRunQueryDocuments(raw: String): List<JsonObject> {
+            val trimmed = raw.trim()
+            if (trimmed.isBlank()) return emptyList()
+            val elem = parserJson.parseToJsonElement(trimmed)
+            return elem.jsonArray.mapNotNull { row ->
+                row.jsonObject["document"]?.jsonObject
+            }
         }
 
         internal fun docIdFromName(doc: JsonObject): String {

@@ -33,6 +33,31 @@ class CamFirebaseClientTest {
     }
 
     @Test
+    fun parseRunQueryDocuments_extractsDocumentsAndSkipsEmptyReadTimeRows() {
+        val raw = """
+            [
+              {"readTime": "2027-01-02T14:00:00Z"},
+              {
+                "document": {
+                  "name": "projects/p/databases/d/documents/users/u1/devices/cam_01",
+                  "fields": {
+                    "deviceId": {"stringValue": "cam_01"},
+                    "name": {"stringValue": "客廳舊手機"}
+                  }
+                },
+                "readTime": "2027-01-02T14:00:00Z"
+              }
+            ]
+        """.trimIndent()
+        val docs = CamFirebaseClient.parseRunQueryDocuments(raw)
+        assertEquals(1, docs.size)
+        val dev = CamFirebaseClient.parseCameraDevice(docs.first())
+        assertNotNull(dev)
+        assertEquals("cam_01", dev!!.deviceId)
+        assertEquals("客廳舊手機", dev.name)
+    }
+
+    @Test
     fun parseCameraDevice_parsesFirestoreDocumentFields() {
         val raw = """
             {
