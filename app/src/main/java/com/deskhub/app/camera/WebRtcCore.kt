@@ -25,6 +25,7 @@ import org.webrtc.PeerConnectionFactory
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
 import org.webrtc.VideoFrame
+import org.webrtc.YuvHelper
 import org.webrtc.audio.JavaAudioDeviceModule
 import java.nio.ByteBuffer
 import kotlin.coroutines.resume
@@ -146,8 +147,8 @@ object WebRtcAudioRouter {
 }
 
 /**
- * Converts a CameraX YUV_420_888 [ImageProxy] directly into a WebRTC [VideoFrame]
- * without intermediate JPEG/Bitmap encoding for true 30 FPS low-latency streaming.
+ * Converts a CameraX YUV_420_888 [ImageProxy] directly into a physically upright WebRTC [VideoFrame]
+ * using native SIMD [YuvHelper.I420Rotate] so portrait stays true portrait and landscape stays true landscape.
  */
 object CameraXToWebRtcConverter {
     fun toVideoFrame(proxy: ImageProxy): VideoFrame? {
@@ -157,13 +158,13 @@ object CameraXToWebRtcConverter {
         val height = proxy.height
         if (width <= 0 || height <= 0) return null
 
-        val i420 = JavaI420Buffer.allocate(width, height)
+        val rawI420 = JavaI420Buffer.allocate(width, height)
         copyPlane(
             src = planes[0].buffer,
             srcRowStride = planes[0].rowStride,
             srcPixelStride = planes[0].pixelStride,
-            dst = i420.dataY,
-            dstRowStride = i420.strideY,
+            dst = rawI420.dataY,
+            dstRowStride = rawI420.strideY,
             width = width,
             height = height
         )
@@ -174,8 +175,8 @@ object CameraXToWebRtcConverter {
             src = planes[1].buffer,
             srcRowStride = planes[1].rowStride,
             srcPixelStride = planes[1].pixelStride,
-            dst = i420.dataU,
-            dstRowStride = i420.strideU,
+            dst = rawI420.dataU,
+            dstRowStride = rawI420.strideU,
             width = chromaWidth,
             height = chromaHeight
         )
@@ -183,13 +184,32 @@ object CameraXToWebRtcConverter {
             src = planes[2].buffer,
             srcRowStride = planes[2].rowStride,
             srcPixelStride = planes[2].pixelStride,
-            dst = i420.dataV,
-            dstRowStride = i420.strideV,
+            dst = rawI420.dataV,
+            dstRowStride = rawI420.strideV,
             width = chromaWidth,
             height = chromaHeight
         )
 
-        return VideoFrame(i420, proxy.imageInfo.rotationDegrees, proxy.imageInfo.timestamp)
+        val rotDeg = ((proxy.imageInfo.rotationDegrees % 360) + 360) % 360
+        if (rotDeg == 0) {
+            return VideoFrame(rawI420, 0, proxy.imageInfo.timestamp)
+        }
+
+        val outW = if (rotDeg == 90 || rotDeg == 270) height else width
+        val outH = if (rotDeg == 90 || rotDeg == 270) width else height
+        val rotatedI420 = JavaI420Buffer.allocate(outW, outH)
+        YuvHelper.I420Rotate(
+            rawI420.dataY, rawI420.strideY,
+            rawI420.dataU, rawI420.strideU,
+            rawI420.dataV, rawI420.strideV,
+            rotatedI420.dataY, rotatedI420.strideY,
+            rotatedI420.dataU, rotatedI420.strideU,
+            rotatedI420.dataV, rotatedI420.strideV,
+            width, height,
+            rotDeg
+        )
+        rawI420.release()
+        return VideoFrame(rotatedI420, 0, proxy.imageInfo.timestamp)
     }
 
     private fun copyPlane(

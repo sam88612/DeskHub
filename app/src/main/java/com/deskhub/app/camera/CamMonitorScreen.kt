@@ -728,17 +728,13 @@ private fun RemoteViewerPanel(
                         tint = if (selectedOnline && !selectedPaused) Color(0xFF34D399) else Color(0xFF475569)
                     )
                 }
-                IconButton(onClick = onRotateViewerPreview, enabled = !selectedPaused) {
-                    Icon(Icons.Rounded.Rotate90DegreesCw, contentDescription = "旋轉畫面", tint = Color(0xFF38BDF8))
-                }
-                IconButton(onClick = { onDeleteDevice(selected.deviceId) }) {
-                    Icon(Icons.Rounded.Delete, contentDescription = "移除裝置", tint = Color(0xFFFDA4AF))
-                }
             }
 
             val showRtcSurface = !selectedPaused &&
                 uiState.rtcState == ViewerRtcState.CONNECTED &&
                 remoteVideoTrack != null
+
+            var rtcVideoSize by remember(selected.deviceId) { mutableStateOf<Pair<Int, Int>?>(null) }
 
             val frameBmp = remember(uiState.remoteFrameSeq) {
                 uiState.remoteFrameJpeg?.let { bytes ->
@@ -747,85 +743,96 @@ private fun RemoteViewerPanel(
                     }.getOrNull()
                 }
             }
-            val stageAspect = remember(showRtcSurface, frameBmp?.width, frameBmp?.height, uiState.viewerRotationDegrees) {
-                if (showRtcSurface) {
-                    if (uiState.viewerRotationDegrees % 180 != 0) 3f / 4f else 16f / 10f
-                } else if (frameBmp != null && frameBmp.width > 0 && frameBmp.height > 0) {
-                    val rotated = uiState.viewerRotationDegrees % 180 != 0
-                    val w = if (rotated) frameBmp.height.toFloat() else frameBmp.width.toFloat()
-                    val h = if (rotated) frameBmp.width.toFloat() else frameBmp.height.toFloat()
-                    (w / h).coerceIn(0.75f, 1.85f)
+            val stageAspect = remember(showRtcSurface, rtcVideoSize, frameBmp?.width, frameBmp?.height) {
+                val pair = when {
+                    showRtcSurface && rtcVideoSize != null -> rtcVideoSize
+                    frameBmp != null && frameBmp.width > 0 && frameBmp.height > 0 -> frameBmp.width to frameBmp.height
+                    else -> null
+                }
+                if (pair != null && pair.first > 0 && pair.second > 0) {
+                    (pair.first.toFloat() / pair.second.toFloat()).coerceIn(0.45f, 2.2f)
                 } else {
                     4f / 3f
                 }
             }
+            val isPortraitVideo = stageAspect < 0.95f
 
             Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 250.dp)
-                    .aspectRatio(stageAspect)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xFF030508))
-                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
-                    .clickable(enabled = selectedOnline && !selectedPaused) { onEnterFullScreen() },
+                modifier = Modifier.fillMaxWidth(),
                 contentAlignment = Alignment.Center
             ) {
-                if (selectedPaused && selectedOnline) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.padding(18.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.VideocamOff,
-                            contentDescription = null,
-                            tint = Color(0xFFFCD34D),
-                            modifier = Modifier.size(38.dp)
+                Box(
+                    modifier = Modifier
+                        .then(
+                            if (isPortraitVideo) {
+                                Modifier
+                                    .heightIn(min = 280.dp, max = 500.dp)
+                                    .aspectRatio(stageAspect, matchHeightConstraintsFirst = true)
+                            } else {
+                                Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(stageAspect)
+                            }
                         )
-                        Text(
-                            text = "遠端鏡頭已關閉（隱私休眠中）",
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp
-                        )
-                        Text(
-                            text = "舊手機相機與麥克風皆已實體停用，不耗電不串流",
-                            color = Color(0xFF93A1B8),
-                            fontSize = 12.sp
-                        )
-                        Button(
-                            onClick = { onSendCommand("RESUME_CAMERA", "遠端開啟鏡頭") },
-                            enabled = !uiState.isSendingCommand,
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981))
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFF030508))
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
+                        .clickable(enabled = selectedOnline && !selectedPaused) { onEnterFullScreen() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (selectedPaused && selectedOnline) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(18.dp)
                         ) {
-                            Icon(Icons.Rounded.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("立即遠端開啟鏡頭", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Icon(
+                                imageVector = Icons.Rounded.VideocamOff,
+                                contentDescription = null,
+                                tint = Color(0xFFFCD34D),
+                                modifier = Modifier.size(38.dp)
+                            )
+                            Text(
+                                text = "遠端鏡頭已關閉（隱私休眠中）",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp
+                            )
+                            Text(
+                                text = "舊手機相機與麥克風皆已實體停用，不耗電不串流",
+                                color = Color(0xFF93A1B8),
+                                fontSize = 12.sp
+                            )
+                            Button(
+                                onClick = { onSendCommand("RESUME_CAMERA", "遠端開啟鏡頭") },
+                                enabled = !uiState.isSendingCommand,
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981))
+                            ) {
+                                Icon(Icons.Rounded.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("立即遠端開啟鏡頭", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            }
                         }
+                    } else if (showRtcSurface) {
+                        WebRtcVideoSurface(
+                            videoTrack = remoteVideoTrack,
+                            modifier = Modifier.fillMaxSize(),
+                            onVideoSizeChanged = { w, h -> rtcVideoSize = w to h }
+                        )
+                    } else if (frameBmp != null) {
+                        Image(
+                            bitmap = frameBmp,
+                            contentDescription = "遠端即時畫面",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Text(
+                            text = if (selectedOnline) "正在建立 WebRTC 30 FPS 加密連線..." else "此舊手機目前離線",
+                            color = Color(0xFF93A1B8),
+                            fontSize = 13.sp
+                        )
                     }
-                } else if (showRtcSurface) {
-                    WebRtcVideoSurface(
-                        videoTrack = remoteVideoTrack,
-                        rotationDegrees = uiState.viewerRotationDegrees,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else if (frameBmp != null) {
-                    Image(
-                        bitmap = frameBmp,
-                        contentDescription = "遠端即時畫面",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer(rotationZ = uiState.viewerRotationDegrees.toFloat())
-                    )
-                } else {
-                    Text(
-                        text = if (selectedOnline) "正在建立 WebRTC 30 FPS 加密連線..." else "此舊手機目前離線",
-                        color = Color(0xFF93A1B8),
-                        fontSize = 13.sp
-                    )
-                }
 
                 // Top-left HUD badges
                 Row(
@@ -884,6 +891,7 @@ private fun RemoteViewerPanel(
                             fontWeight = FontWeight.Medium
                         )
                     }
+                }
                 }
             }
 
@@ -1299,11 +1307,26 @@ private fun FullScreenLiveMonitorOverlay(
         uiState.rtcState == ViewerRtcState.CONNECTED &&
         remoteVideoTrack != null
 
+    var fullRtcVideoSize by remember(device.deviceId) { mutableStateOf<Pair<Int, Int>?>(null) }
+
     val frameBmp = remember(uiState.remoteFrameSeq) {
         uiState.remoteFrameJpeg?.let { bytes ->
             runCatching {
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
             }.getOrNull()
+        }
+    }
+
+    val fullAspect = remember(showRtcSurface, fullRtcVideoSize, frameBmp?.width, frameBmp?.height) {
+        val pair = when {
+            showRtcSurface && fullRtcVideoSize != null -> fullRtcVideoSize
+            frameBmp != null && frameBmp.width > 0 && frameBmp.height > 0 -> frameBmp.width to frameBmp.height
+            else -> null
+        }
+        if (pair != null && pair.first > 0 && pair.second > 0) {
+            (pair.first.toFloat() / pair.second.toFloat()).coerceIn(0.45f, 2.2f)
+        } else {
+            null
         }
     }
 
@@ -1346,19 +1369,22 @@ private fun FullScreenLiveMonitorOverlay(
                 }
             }
         } else if (showRtcSurface) {
+            val videoMod = if (fullAspect != null) {
+                Modifier.aspectRatio(fullAspect, matchHeightConstraintsFirst = fullAspect < 1f)
+            } else {
+                Modifier.fillMaxSize()
+            }
             WebRtcVideoSurface(
                 videoTrack = remoteVideoTrack,
-                rotationDegrees = uiState.viewerRotationDegrees,
-                modifier = Modifier.fillMaxSize()
+                modifier = videoMod,
+                onVideoSizeChanged = { w, h -> fullRtcVideoSize = w to h }
             )
         } else if (frameBmp != null) {
             Image(
                 bitmap = frameBmp,
                 contentDescription = "全螢幕即時畫面",
                 contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer(rotationZ = uiState.viewerRotationDegrees.toFloat())
+                modifier = Modifier.fillMaxSize()
             )
         } else {
             Text(
@@ -1432,9 +1458,6 @@ private fun FullScreenLiveMonitorOverlay(
                         IconButton(onClick = onReconnectWebRtc) {
                             Icon(Icons.Rounded.Refresh, contentDescription = "重試 WebRTC", tint = Color(0xFF38BDF8))
                         }
-                    }
-                    IconButton(onClick = onRotate) {
-                        Icon(Icons.Rounded.Rotate90DegreesCw, contentDescription = "旋轉畫面", tint = Color.White)
                     }
                     IconButton(onClick = onExitFullScreen) {
                         Icon(Icons.Rounded.FullscreenExit, contentDescription = "退出全螢幕", tint = Color.White)

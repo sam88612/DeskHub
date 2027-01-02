@@ -6,7 +6,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.viewinterop.AndroidView
 import org.webrtc.RendererCommon
 import org.webrtc.SurfaceViewRenderer
@@ -14,12 +13,14 @@ import org.webrtc.VideoTrack
 
 /**
  * Hardware-accelerated GPU SurfaceViewRenderer for rendering incoming 30 FPS WebRTC VideoTrack.
+ * Uses SCALE_ASPECT_FIT and reports live video dimensions (portrait vs landscape) so the viewer
+ * never crops a portrait camera into landscape or vice versa.
  */
 @Composable
 fun WebRtcVideoSurface(
     videoTrack: VideoTrack?,
-    rotationDegrees: Int = 0,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onVideoSizeChanged: (width: Int, height: Int) -> Unit = { _, _ -> }
 ) {
     val attachedTrack = remember { mutableStateOf<VideoTrack?>(null) }
     val rendererHolder = remember { mutableStateOf<SurfaceViewRenderer?>(null) }
@@ -38,14 +39,31 @@ fun WebRtcVideoSurface(
     }
 
     AndroidView(
-        modifier = modifier.graphicsLayer(rotationZ = rotationDegrees.toFloat()),
+        modifier = modifier,
         factory = { ctx ->
             SurfaceViewRenderer(ctx).apply {
                 layoutParams = ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
                 )
-                init(WebRtcRuntime.getEglBase().eglBaseContext, null)
+                init(
+                    WebRtcRuntime.getEglBase().eglBaseContext,
+                    object : RendererCommon.RendererEvents {
+                        override fun onFirstFrameRendered() {}
+
+                        override fun onFrameResolutionChanged(
+                            videoWidth: Int,
+                            videoHeight: Int,
+                            rotation: Int
+                        ) {
+                            val effectiveW = if (rotation % 180 != 0) videoHeight else videoWidth
+                            val effectiveH = if (rotation % 180 != 0) videoWidth else videoHeight
+                            if (effectiveW > 0 && effectiveH > 0) {
+                                post { onVideoSizeChanged(effectiveW, effectiveH) }
+                            }
+                        }
+                    }
+                )
                 setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
                 setEnableHardwareScaler(true)
                 setMirror(false)

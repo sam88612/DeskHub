@@ -306,25 +306,31 @@ class CamMonitorViewModel(application: Application) : AndroidViewModel(applicati
                     if (action == "PAUSE_CAMERA") {
                         viewerRtc.disconnect(notifyRemoteClose = true)
                         lastRtcDeviceId = null
-                        _uiState.update {
-                            it.copy(
+                        _uiState.update { cur ->
+                            cur.copy(
                                 isSendingCommand = false,
                                 remoteFrameJpeg = null,
                                 talkEnabled = false,
-                                toastMessage = "已送出「遠端關閉鏡頭」（隱私休眠）"
+                                devices = cur.devices.map { d ->
+                                    if (d.deviceId == targetId) d.copy(cameraPaused = true, torchOn = false, isRecording = false) else d
+                                },
+                                toastMessage = "已關閉遠端鏡頭（隱私休眠中）"
                             )
                         }
-                        delay(1500L)
+                        delay(1200L)
                         refreshDevices()
                     } else if (action == "RESUME_CAMERA") {
                         lastRtcDeviceId = null
-                        _uiState.update {
-                            it.copy(
+                        _uiState.update { cur ->
+                            cur.copy(
                                 isSendingCommand = false,
-                                toastMessage = "已送出「遠端開啟鏡頭」，正在喚醒畫面..."
+                                devices = cur.devices.map { d ->
+                                    if (d.deviceId == targetId) d.copy(cameraPaused = false) else d
+                                },
+                                toastMessage = "正在遠端開啟鏡頭..."
                             )
                         }
-                        delay(1600L)
+                        delay(1200L)
                         refreshDevices()
                         viewerRtc.connect(targetId, startTalkingImmediately = false)
                         lastRtcDeviceId = targetId
@@ -336,8 +342,12 @@ class CamMonitorViewModel(application: Application) : AndroidViewModel(applicati
                             )
                         }
                         if (action == "TAKE_PHOTO" || action == "STOP_RECORD") {
-                            delay(1800L)
+                            delay(1500L)
                             loadCaptures(targetId)
+                            refreshDevices()
+                        } else if (action == "TOGGLE_TORCH" || action == "SWITCH_CAMERA" || action == "START_RECORD") {
+                            delay(900L)
+                            refreshDevices()
                         }
                     }
                 }

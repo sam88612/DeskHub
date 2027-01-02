@@ -316,17 +316,63 @@ class CamFirebaseClient(
         }
     }
 
+    suspend fun deleteLiveFrame(deviceId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val session = getValidSession().getOrThrow()
+            val resp = executeAuthorizedRaw(
+                session = session,
+                method = "DELETE",
+                url = "$docsBaseUrl/users/${session.uid}/devices/$deviceId/live/current"
+            )
+            if (!resp.isSuccessful && resp.code != 404) {
+                error("清除即時影格失敗 (HTTP ${resp.code})")
+            }
+            Unit
+        }
+    }
+
     suspend fun fetchPendingCommands(deviceId: String): Result<List<CloudRemoteCommand>> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val session = getValidSession().getOrThrow()
-                val docs = runCollectionQuery(
+                val queryBody = buildJsonObject {
+                    put(
+                        "structuredQuery",
+                        buildJsonObject {
+                            put(
+                                "from",
+                                buildJsonArray {
+                                    add(buildJsonObject { put("collectionId", JsonPrimitive("commands")) })
+                                }
+                            )
+                            put(
+                                "where",
+                                buildJsonObject {
+                                    put(
+                                        "fieldFilter",
+                                        buildJsonObject {
+                                            put(
+                                                "field",
+                                                buildJsonObject { put("fieldPath", JsonPrimitive("status")) }
+                                            )
+                                            put("op", JsonPrimitive("EQUAL"))
+                                            put("value", fsString("pending"))
+                                        }
+                                    )
+                                }
+                            )
+                            put("limit", JsonPrimitive(25))
+                        }
+                    )
+                }
+                val raw = executeAuthorized(
                     session = session,
-                    parentDocPath = "users/${session.uid}/devices/$deviceId",
-                    collectionId = "commands",
-                    limit = 25
+                    method = "POST",
+                    url = "$docsBaseUrl/users/${session.uid}/devices/$deviceId:runQuery",
+                    bodyJson = queryBody.toString()
                 )
-                docs.mapNotNull { parseRemoteCommand(it) }
+                parseRunQueryDocuments(raw)
+                    .mapNotNull { parseRemoteCommand(it) }
                     .filter { it.status == "pending" }
                     .sortedBy { it.createdAtMs }
             }
@@ -352,6 +398,14 @@ class CamFirebaseClient(
                 url = "$docsBaseUrl/users/${session.uid}/devices/$deviceId/commands/$commandId?$mask",
                 bodyJson = buildJsonObject { put("fields", fields) }.toString()
             )
+            // Clean up finished command doc so /commands never bloats over time
+            runCatching {
+                executeAuthorizedRaw(
+                    session = session,
+                    method = "DELETE",
+                    url = "$docsBaseUrl/users/${session.uid}/devices/$deviceId/commands/$commandId"
+                )
+            }
             Unit
         }
     }

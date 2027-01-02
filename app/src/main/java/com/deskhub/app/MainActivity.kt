@@ -190,9 +190,9 @@ class MainActivity : ComponentActivity() {
                 val config = LocalConfiguration.current
                 val isLandscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
 
-                // Manage orientation lock
-                LaunchedEffect(settings.forceLandscape) {
-                    requestedOrientation = if (settings.forceLandscape) {
+                // Manage orientation lock (never force landscape while Camera Monitor is open so portrait cameras stay portrait!)
+                LaunchedEffect(settings.forceLandscape, showCameraMonitor) {
+                    requestedOrientation = if (settings.forceLandscape && !showCameraMonitor) {
                         ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                     } else {
                         ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
