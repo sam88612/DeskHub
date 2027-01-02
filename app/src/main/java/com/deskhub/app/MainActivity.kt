@@ -179,6 +179,8 @@ class MainActivity : ComponentActivity() {
                 val keepScreenOn = showPixelRefresher || (!systemSleepActive &&
                     ((settings.keepScreenOnInLandscape && isLandscape) || settings.keepScreenOnAlways))
 
+                var isStandbyDimActive by remember { mutableStateOf(false) }
+
                 val targetWindowBrightness = OledProtectionPolicy.computeWindowBrightness(
                     standbyBrightness = settings.standbyBrightness,
                     autoDimByAmbientLight = settings.autoDimByAmbientLight,
@@ -186,7 +188,8 @@ class MainActivity : ComponentActivity() {
                     isSettingsOpen = showSettings && !showPixelRefresher,
                     isPixelRefresherOpen = showPixelRefresher,
                     isBlackoutOrSleep = blackoutDimActive || systemSleepActive,
-                    isThermalDim = thermal.shouldDimScreen
+                    isThermalDim = thermal.shouldDimScreen,
+                    isStandbyDimActive = isStandbyDimActive
                 )
 
                 LaunchedEffect(keepScreenOn, targetWindowBrightness) {
@@ -347,7 +350,8 @@ class MainActivity : ComponentActivity() {
                         onSendGeminiText = { viewModel.sendGeminiPrompt(it) },
                         onDismissGemini = { viewModel.closeGeminiOverlay() },
                         onWakeFromSleep = { viewModel.wakeScreenTemporarily() },
-                        onOpenSettings = { showSettings = true }
+                        onOpenSettings = { showSettings = true },
+                        onStandbyDimActiveChanged = { isStandbyDimActive = it }
                     )
                 }
 
