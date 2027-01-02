@@ -114,10 +114,12 @@ fun DeskScreen(
     onWakeFromSleep: () -> Unit,
     onOpenSettings: () -> Unit,
     cameraMonitorActive: Boolean = false,
-    onOpenCameraMonitor: (() -> Unit)? = null
+    onOpenCameraMonitor: (() -> Unit)? = null,
+    onStandbyDimActiveChanged: (Boolean) -> Unit = {}
 ) {
     var showControls by remember { mutableStateOf(true) }
     var clockEditMode by remember { mutableStateOf(false) }
+    var interactionTick by remember { mutableIntStateOf(0) }
     var burnInStep by remember { mutableIntStateOf(0) }
     var autoSplitSwapped by remember { mutableStateOf(false) }
     var isPeriodicRestActive by remember { mutableStateOf(false) }
@@ -125,12 +127,17 @@ fun DeskScreen(
     val config = LocalConfiguration.current
     val isLandscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
 
-    // Auto-hide controls after 6 seconds for a clean StandBy experience
-    LaunchedEffect(showControls, clockEditMode) {
+    // Auto-enter full-screen standby (and dim screen) after 10 seconds of inactivity
+    LaunchedEffect(showControls, clockEditMode, interactionTick) {
         if (showControls && !clockEditMode) {
-            delay(6000L)
+            delay(10_000L)
             showControls = false
         }
+    }
+
+    val isStandbyDimActive = !showControls && !clockEditMode && !geminiUi.visible
+    LaunchedEffect(isStandbyDimActive) {
+        onStandbyDimActiveChanged(isStandbyDimActive)
     }
 
     // Layer 2: Wide smooth OLED pixel orbit (±16dp x ±14dp) every 45 seconds
@@ -209,7 +216,8 @@ fun DeskScreen(
     val softDimAlpha = OledProtectionPolicy.computeSoftDimAlpha(
         extraOledDimPercent = settings.extraOledDimPercent,
         isClockEditMode = clockEditMode,
-        isBlackout = showBlackoutOverlay
+        isBlackout = showBlackoutOverlay,
+        isStandbyDimActive = isStandbyDimActive
     )
 
     Box(
@@ -218,7 +226,10 @@ fun DeskScreen(
             .background(if (clockEditMode) Color(0xFF1C1C1E) else DeskColors.PureBlack)
             .horizontalSwipeStepper(
                 enabled = !clockEditMode && !showBlackoutOverlay && !geminiUi.visible,
-                onStep = onCycleDisplayPage
+                onStep = { step ->
+                    interactionTick++
+                    onCycleDisplayPage(step)
+                }
             )
     ) {
         // Main Content Display — sits behind Top Dock, so any tap on Clock/Weather/Calendar/Photos reliably toggles controls,

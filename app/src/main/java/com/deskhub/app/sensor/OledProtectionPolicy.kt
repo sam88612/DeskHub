@@ -34,6 +34,8 @@ object OledProtectionPolicy {
 
     /**
      * Computes the hardware window brightness (0.01f..1.0f or BRIGHTNESS_OVERRIDE_NONE).
+     * Keeps normal system brightness when the app first opens or while controls/settings are visible;
+     * only dims once the user enters full-screen standby (either by tapping or after 10s inactivity).
      */
     fun computeWindowBrightness(
         standbyBrightness: Float,
@@ -42,11 +44,13 @@ object OledProtectionPolicy {
         isSettingsOpen: Boolean,
         isPixelRefresherOpen: Boolean,
         isBlackoutOrSleep: Boolean,
-        isThermalDim: Boolean
+        isThermalDim: Boolean,
+        isStandbyDimActive: Boolean = true
     ): Float {
         if (isSettingsOpen) return WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
         if (isPixelRefresherOpen) return 0.45f
         if (isBlackoutOrSleep) return 0.01f
+        if (!isStandbyDimActive) return WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
 
         val base = standbyBrightness.coerceIn(0.03f, 1.0f)
         val ambientAdjusted = if (autoDimByAmbientLight && light.hasSensor && light.lux >= 0f) {
@@ -68,15 +72,16 @@ object OledProtectionPolicy {
     }
 
     /**
-     * Computes software pure-black dim overlay alpha (0f..0.78f) to reduce OLED subpixel drive
-     * even below the phone's minimum hardware backlight level.
+     * Computes software pure-black dim overlay alpha (0f..0.75f) to reduce OLED subpixel drive
+     * even below the phone's minimum hardware backlight level. Disabled unless in full-screen standby.
      */
     fun computeSoftDimAlpha(
         extraOledDimPercent: Int,
         isClockEditMode: Boolean,
-        isBlackout: Boolean
+        isBlackout: Boolean,
+        isStandbyDimActive: Boolean = true
     ): Float {
-        if (isClockEditMode || isBlackout) return 0f
+        if (!isStandbyDimActive || isClockEditMode || isBlackout) return 0f
         return (extraOledDimPercent.coerceIn(0, 75) / 100f)
     }
 }
