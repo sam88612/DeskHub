@@ -134,7 +134,8 @@ fun SettingsScreen(
     onOpenInstallPermissionSettings: () -> Unit,
     onCopyApkLink: () -> Unit,
     onShareApp: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onStartPixelRefresher: () -> Unit = {}
 ) {
     var activeTab by remember { mutableStateOf(SettingsTab.DISPLAY) }
 
@@ -241,7 +242,8 @@ fun SettingsScreen(
                     weather = weather,
                     onUpdate = onUpdateSettings,
                     onRequestLocationWeather = onRequestLocationWeather,
-                    onSearchWeatherCity = onSearchWeatherCity
+                    onSearchWeatherCity = onSearchWeatherCity,
+                    onStartPixelRefresher = onStartPixelRefresher
                 )
                 SettingsTab.MEDIA_HOME -> MediaAndSmartHomeSection(
                     settings = settings,
@@ -291,7 +293,8 @@ private fun DisplayAndLayoutSection(
     weather: WeatherState,
     onUpdate: ((DeskHubSettings) -> DeskHubSettings) -> Unit,
     onRequestLocationWeather: () -> Unit,
-    onSearchWeatherCity: (String) -> Unit
+    onSearchWeatherCity: (String) -> Unit,
+    onStartPixelRefresher: () -> Unit
 ) {
     var cityInput by remember(settings.weatherCity) { mutableStateOf(settings.weatherCity) }
 
@@ -616,12 +619,131 @@ private fun DisplayAndLayoutSection(
             "平放桌面時也維持橫屏顯示",
             settings.forceLandscape
         ) { v -> onUpdate { it.copy(forceLandscape = v) } }
+    }
+
+    // 2.5 OLED Brightness & 5-Layer Anti-Burn-In Suite
+    SettingsCard(title = "OLED 亮度與防烙印護屏") {
+        Text(
+            text = "OLED 螢幕壽命與亮度呈指數關係：亮度降低一半，防烙印壽命可延長 3～4 倍。預設已為舊手機開啟低亮度護屏與自動防烙印。",
+            fontSize = 11.sp,
+            color = DeskColors.TextSecondary,
+            lineHeight = 16.sp
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Hardware Standby Brightness Slider
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("待機螢幕亮度", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = DeskColors.TextPrimary)
+            Text(
+                text = "${(settings.standbyBrightness * 100).roundToInt()}%",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = DeskColors.AccentBlue
+            )
+        }
+        Slider(
+            value = settings.standbyBrightness.coerceIn(0.05f, 1.0f),
+            onValueChange = { v -> onUpdate { it.copy(standbyBrightness = (v * 20).roundToInt() / 20f) } },
+            valueRange = 0.05f..1.0f,
+            colors = SliderDefaults.colors(
+                thumbColor = DeskColors.AccentBlue,
+                activeTrackColor = DeskColors.AccentBlue
+            )
+        )
+
+        // Extra Software OLED Pure-Black Dim Filter Slider
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("OLED 軟體再調暗遮罩", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = DeskColors.TextPrimary)
+            Text(
+                text = if (settings.extraOledDimPercent == 0) "關閉" else "-${settings.extraOledDimPercent}%",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = DeskColors.SafeGreen
+            )
+        }
+        Text(
+            text = "突破舊手機最低背光限制，直接壓低字體像素發光量（建議 20%～45%）",
+            fontSize = 11.sp,
+            color = DeskColors.TextSecondary
+        )
+        Slider(
+            value = settings.extraOledDimPercent.toFloat().coerceIn(0f, 75f),
+            onValueChange = { v -> onUpdate { it.copy(extraOledDimPercent = (v / 5f).roundToInt() * 5) } },
+            valueRange = 0f..75f,
+            colors = SliderDefaults.colors(
+                thumbColor = DeskColors.SafeGreen,
+                activeTrackColor = DeskColors.SafeGreen
+            )
+        )
 
         ToggleRow(
-            "OLED 防燒屏微移",
-            "每分鐘輕微平移畫面數像素，保護舊螢幕",
+            "依環境光自動再調暗",
+            "房間偏暗時自動將亮度再壓低（進設定頁會自動恢復正常亮度）",
+            settings.autoDimByAmbientLight
+        ) { v -> onUpdate { it.copy(autoDimByAmbientLight = v) } }
+
+        ToggleRow(
+            "大幅度防烙印像素飄移（±16dp）",
+            "每 45 秒平滑大範圍移動畫面，讓粗體數字底下的像素輪流休息",
             settings.oledBurnInProtection
         ) { v -> onUpdate { it.copy(oledBurnInProtection = v) } }
+
+        ToggleRow(
+            "雙欄定時左右自動互換",
+            "定時把時鐘與天氣／日曆左右對調，讓左右半邊發光時間直接減半",
+            settings.oledAutoSwapSplitEnabled
+        ) { v -> onUpdate { it.copy(oledAutoSwapSplitEnabled = v) } }
+
+        ToggleRow(
+            "定時自動輪換時鐘樣式",
+            "每隔一段時間自動切換不同款時鐘，避免單一字型輪廓固定烙印",
+            settings.oledAutoCycleClockStyle
+        ) { v -> onUpdate { it.copy(oledAutoCycleClockStyle = v) } }
+
+        if (settings.oledAutoSwapSplitEnabled || settings.oledAutoCycleClockStyle) {
+            Spacer(modifier = Modifier.height(6.dp))
+            ChipSelectorRow(
+                label = "自動互換 / 輪換間隔",
+                options = listOf(5 to "每 5 分鐘", 15 to "每 15 分鐘", 30 to "每 30 分鐘"),
+                selected = settings.oledRotateIntervalMinutes,
+                onSelect = { m -> onUpdate { it.copy(oledRotateIntervalMinutes = m) } }
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+        }
+
+        ToggleRow(
+            "每 30 分鐘黑屏冷卻 15 秒",
+            "定時讓全部像素完全熄滅降溫 15 秒（輕觸螢幕隨時喚醒）",
+            settings.oledPeriodicRestEnabled
+        ) { v -> onUpdate { it.copy(oledPeriodicRestEnabled = v) } }
+
+        Spacer(modifier = Modifier.height(10.dp))
+        OutlinedButton(
+            onClick = onStartPixelRefresher,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = "啟動 OLED 輕微殘影修復（3 分鐘）",
+                color = DeskColors.AccentBlue,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 13.sp
+            )
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = "若螢幕剛出現輕微殘影，播放 3 分鐘紅綠藍滾動均勻畫面有助淡化暫時性殘影。",
+            fontSize = 11.sp,
+            color = DeskColors.TextSecondary,
+            lineHeight = 15.sp
+        )
     }
 
     // 3. Auto-Location Weather Card

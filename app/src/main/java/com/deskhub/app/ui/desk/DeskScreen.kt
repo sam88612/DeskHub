@@ -3,6 +3,8 @@ package com.deskhub.app.ui.desk
 import android.content.res.Configuration
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -76,6 +78,7 @@ import com.deskhub.app.gemini.VoiceState
 import com.deskhub.app.photos.DeskPhoto
 import com.deskhub.app.sensor.DarkRoomState
 import com.deskhub.app.sensor.LightReading
+import com.deskhub.app.sensor.OledProtectionPolicy
 import com.deskhub.app.ui.theme.DeskColors
 import com.deskhub.app.weather.WeatherState
 import kotlinx.coroutines.delay
@@ -116,6 +119,8 @@ fun DeskScreen(
     var showControls by remember { mutableStateOf(true) }
     var clockEditMode by remember { mutableStateOf(false) }
     var burnInStep by remember { mutableIntStateOf(0) }
+    var autoSplitSwapped by remember { mutableStateOf(false) }
+    var isPeriodicRestActive by remember { mutableStateOf(false) }
 
     val config = LocalConfiguration.current
     val isLandscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -128,16 +133,68 @@ fun DeskScreen(
         }
     }
 
-    // Gentle OLED burn-in pixel shift every 60 seconds
+    // Layer 2: Wide smooth OLED pixel orbit (±16dp x ±14dp) every 45 seconds
     LaunchedEffect(settings.oledBurnInProtection) {
-        while (settings.oledBurnInProtection) {
-            delay(60_000L)
-            burnInStep = (burnInStep + 1) % 8
+        if (!settings.oledBurnInProtection) {
+            burnInStep = 0
+            return@LaunchedEffect
+        }
+        while (true) {
+            delay(45_000L)
+            burnInStep = (burnInStep + 1) % OledProtectionPolicy.orbitOffsetsDp.size
         }
     }
 
-    val shiftOffsets = listOf(0 to 0, 3 to 2, 5 to -2, 2 to -4, -3 to -2, -5 to 2, -2 to 4, 2 to 3)
-    val (shiftX, shiftY) = if (settings.oledBurnInProtection && !clockEditMode) shiftOffsets[burnInStep] else 0 to 0
+    // Layer 3: Auto-swap Split Mode sides & optional Auto-cycle Clock Style on schedule
+    LaunchedEffect(
+        settings.oledAutoSwapSplitEnabled,
+        settings.oledAutoCycleClockStyle,
+        settings.oledRotateIntervalMinutes,
+        settings.displayMode,
+        clockEditMode
+    ) {
+        if (!settings.oledAutoSwapSplitEnabled) {
+            autoSplitSwapped = false
+        }
+        if (clockEditMode) return@LaunchedEffect
+        if (!settings.oledAutoSwapSplitEnabled && !settings.oledAutoCycleClockStyle) return@LaunchedEffect
+        val intervalMs = settings.oledRotateIntervalMinutes.coerceIn(5, 60) * 60_000L
+        while (true) {
+            delay(intervalMs)
+            if (settings.displayMode == DisplayMode.SPLIT && settings.oledAutoSwapSplitEnabled) {
+                autoSplitSwapped = !autoSplitSwapped
+            }
+            if (settings.oledAutoCycleClockStyle) {
+                if (settings.displayMode == DisplayMode.SPLIT) {
+                    onCycleSplitClock(1)
+                } else {
+                    onCycleFullClock(1)
+                }
+            }
+        }
+    }
+
+    // Layer 4: Periodic OLED micro pixel rest (15s pure black cool-down every 30 minutes)
+    LaunchedEffect(settings.oledPeriodicRestEnabled, clockEditMode) {
+        if (!settings.oledPeriodicRestEnabled || clockEditMode) {
+            isPeriodicRestActive = false
+            return@LaunchedEffect
+        }
+        while (true) {
+            delay(30L * 60_000L)
+            isPeriodicRestActive = true
+            delay(15_000L)
+            isPeriodicRestActive = false
+        }
+    }
+
+    val (targetShiftX, targetShiftY) = if (settings.oledBurnInProtection && !clockEditMode) {
+        OledProtectionPolicy.orbitOffsetDp(burnInStep)
+    } else {
+        0 to 0
+    }
+    val shiftX by animateDpAsState(targetValue = targetShiftX.dp, animationSpec = tween(2200), label = "oledShiftX")
+    val shiftY by animateDpAsState(targetValue = targetShiftY.dp, animationSpec = tween(2200), label = "oledShiftY")
 
     // StandBy Night Red Mode automatically activates in dim rooms (lux <= 15) before full sleep
     val isNightRedActive = settings.nightRedModeInDimLight &&
@@ -146,7 +203,14 @@ fun DeskScreen(
 
     val showBlackoutOverlay =
         (darkRoom.isDarkSleeping && settings.sleepMode == DarkSleepMode.OLED_BLACKOUT) ||
-            thermal.shouldThermalSleep
+            thermal.shouldThermalSleep ||
+            isPeriodicRestActive
+
+    val softDimAlpha = OledProtectionPolicy.computeSoftDimAlpha(
+        extraOledDimPercent = settings.extraOledDimPercent,
+        isClockEditMode = clockEditMode,
+        isBlackout = showBlackoutOverlay
+    )
 
     Box(
         modifier = Modifier
@@ -162,7 +226,7 @@ fun DeskScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .offset(x = shiftX.dp, y = shiftY.dp)
+                .offset(x = shiftX, y = shiftY)
                 .pointerInput(settings.displayMode, clockEditMode, showBlackoutOverlay, geminiUi.visible) {
                     if (clockEditMode || showBlackoutOverlay || geminiUi.visible) return@pointerInput
                     detectTapGestures(
@@ -318,6 +382,7 @@ fun DeskScreen(
                             )
                         }
 
+                        val effectiveSwapSplit = settings.swapSplitSides xor autoSplitSwapped
                         if (isLandscape) {
                             Row(
                                 modifier = Modifier
@@ -325,7 +390,7 @@ fun DeskScreen(
                                     .padding(horizontal = 14.dp, vertical = 10.dp),
                                 horizontalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
-                                if (settings.swapSplitSides) {
+                                if (effectiveSwapSplit) {
                                     infoPane(Modifier.weight(1f).fillMaxHeight())
                                     clockPane(Modifier.weight(1f).fillMaxHeight())
                                 } else {
@@ -341,7 +406,7 @@ fun DeskScreen(
                                     .padding(start = 16.dp, end = 16.dp, top = 56.dp, bottom = 20.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                if (settings.swapSplitSides) {
+                                if (effectiveSwapSplit) {
                                     infoPane(Modifier.weight(1f).fillMaxWidth())
                                     clockPane(Modifier.weight(1f).fillMaxWidth())
                                 } else {
@@ -353,6 +418,15 @@ fun DeskScreen(
                     }
                 }
             }
+        }
+
+        // Layer 1b: Software OLED Pure-Black Dim Filter (reduces pixel emission even below hardware min brightness)
+        if (softDimAlpha > 0f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = softDimAlpha))
+            )
         }
 
         // Top-Right Telemetry Bar (hidden during clock edit mode; battery ring hidden by default until tapped)
@@ -484,7 +558,7 @@ fun DeskScreen(
             )
         }
 
-        // Pure-Black OLED Sleep / Thermal Protection Sleep Overlay
+        // Pure-Black OLED Sleep / Thermal Protection Sleep / Periodic Pixel Rest Overlay
         if (showBlackoutOverlay) {
             Box(
                 modifier = Modifier
@@ -493,7 +567,10 @@ fun DeskScreen(
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        onClick = onWakeFromSleep
+                        onClick = {
+                            isPeriodicRestActive = false
+                            onWakeFromSleep()
+                        }
                     ),
                 contentAlignment = Alignment.Center
             ) {
