@@ -878,16 +878,16 @@ private fun FloatBubbleStandByClock(
             }
 
             // Place digits using real half-widths:
-            // - Within hour pair (h0-h1) & minute pair (m1-m2): ~17% overlap so "13", "17", "15", "14" always intersect!
-            // - Across colon (hourLast -> minFirst): clean channel with flat colon dots separating Hour & Minute.
+            // - Within hour pair (h0-h1) & minute pair (m1-m2): ~17% overlap with vivid ADD glow.
+            // - Across colon (hourLast -> minFirst): hour & minute stay just apart (~3%), while the
+            //   colon dots drawn ON TOP gently overlap both inner edges (exact match to iPhone 15:06 / 17:14 / 9:43!).
             val refCenters = mutableListOf<Float>()
             var cursor = refWidths[0] / 2f
             refCenters += cursor
             for (i in 1 until allChars.size) {
                 val isAcrossColon = (i == hChars.size)
-                val pairFactor = if (isAcrossColon) 0.56f else 0.415f
-                val extraColonGap = if (isAcrossColon) refGlyphH * 0.14f else 0f
-                cursor += (refWidths[i - 1] + refWidths[i]) * pairFactor + extraColonGap
+                val pairFactor = if (isAcrossColon) 0.515f else 0.415f
+                cursor += (refWidths[i - 1] + refWidths[i]) * pairFactor
                 refCenters += cursor
             }
             val refTotalW = refCenters.last() + refWidths.last() / 2f
@@ -898,21 +898,22 @@ private fun FloatBubbleStandByClock(
             val totalW = refTotalW * scale
             val startX = (w - totalW) / 2f
 
-            fun makeBubblePaint(colorInt: Int, screenBlend: Boolean): Paint =
+            fun makeBubblePaint(colorInt: Int, additiveBlend: Boolean): Paint =
                 Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = colorInt
                     textSize = fontSizePx
                     typeface = bubbleTypeface
                     textAlign = Paint.Align.LEFT
                     style = Paint.Style.FILL
-                    if (screenBlend) {
-                        xfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
+                    if (additiveBlend) {
+                        // True additive light blend (matching iOS CoreAnimation plusL / plusLighter)
+                        xfermode = PorterDuffXfermode(PorterDuff.Mode.ADD)
                     }
                 }
 
-            val pDark = makeBubblePaint(palette.bubbleDark.copy(alpha = 0.92f).toArgb(), screenBlend = false)
-            val pLightBase = makeBubblePaint(palette.bubbleLight.copy(alpha = 0.92f).toArgb(), screenBlend = false)
-            val pLightScreen = makeBubblePaint(palette.bubbleLight.copy(alpha = 0.92f).toArgb(), screenBlend = true)
+            val pDark = makeBubblePaint(palette.bubbleDark.toArgb(), additiveBlend = false)
+            val pLightBase = makeBubblePaint(palette.bubbleLight.toArgb(), additiveBlend = false)
+            val pLightAdd = makeBubblePaint(palette.bubbleLight.toArgb(), additiveBlend = true)
 
             val scaledZeroBounds = Rect()
             pDark.getTextBounds("0", 0, 1, scaledZeroBounds)
@@ -930,12 +931,12 @@ private fun FloatBubbleStandByClock(
             if (hChars.size == 1) {
                 digits += BubbleDigit(hChars[0], pLightBase, -2.5f, 0f)
                 digits += BubbleDigit(m1, pDark, 2.2f, fontSizePx * 0.008f)
-                digits += BubbleDigit(m2, pLightScreen, -2.2f, 0f)
+                digits += BubbleDigit(m2, pLightAdd, -2.2f, 0f)
             } else {
                 digits += BubbleDigit(hChars[0], pDark, 2.0f, 0f)
-                digits += BubbleDigit(hChars[1], pLightScreen, -2.0f, fontSizePx * 0.006f)
+                digits += BubbleDigit(hChars[1], pLightAdd, -2.0f, fontSizePx * 0.006f)
                 digits += BubbleDigit(m1, pDark, 2.0f, fontSizePx * 0.008f)
-                digits += BubbleDigit(m2, pLightScreen, -2.0f, 0f)
+                digits += BubbleDigit(m2, pLightAdd, -2.0f, 0f)
             }
 
             drawIntoCanvas { canvas ->
@@ -955,13 +956,13 @@ private fun FloatBubbleStandByClock(
                 nc.restoreToCount(masterLayer)
             }
 
-            // Clean FLAT matte light-gray colon circles (no 3D ball shading, matching iPhone "17:14" & "15:06"!)
+            // Clean flat matte colon circles drawn ON TOP of the digits, gently overlapping inner edges of Hour & Minute
             val hourRightEdge = startX + centers[hChars.size - 1] + (refWidths[hChars.size - 1] * scale) / 2f
             val minLeftEdge = startX + centers[hChars.size] - (refWidths[hChars.size] * scale) / 2f
             val colonX = (hourRightEdge + minLeftEdge) / 2f
-            val dotR = fontSizePx * 0.084f
-            val dotOffsetY = fontSizePx * 0.160f
-            val dotColor = if (isNightRed) Color(0xBDFF6B63) else Color(0xD6C8CCD4)
+            val dotR = fontSizePx * 0.090f
+            val dotOffsetY = fontSizePx * 0.165f
+            val dotColor = if (isNightRed) Color(0xD8FF6B63) else Color(0xE0C6CBD3)
             listOf(h / 2f - dotOffsetY, h / 2f + dotOffsetY).forEach { dotY ->
                 drawCircle(
                     color = dotColor,
