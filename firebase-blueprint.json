@@ -41,6 +41,7 @@
         "batteryTempC": { "type": "number", "minimum": -20, "maximum": 100 },
         "recordingDurationSec": { "type": "integer", "minimum": 0, "maximum": 86400 },
         "lastError": { "type": "string", "maxLength": 300 },
+        "lanStreamUrl": { "type": "string", "maxLength": 160 },
         "lastSeenAt": { "type": "string", "format": "date-time" },
         "viewerActiveUntil": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },

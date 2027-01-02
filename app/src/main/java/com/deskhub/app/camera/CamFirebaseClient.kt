@@ -35,6 +35,7 @@ data class CloudCameraDevice(
     val batteryTempC: Double,
     val recordingDurationSec: Int,
     val lastError: String = "",
+    val lanStreamUrl: String = "",
     val lastSeenAtMs: Long = 0L,
     val viewerActiveUntilMs: Long = 0L
 ) {
@@ -178,7 +179,8 @@ class CamFirebaseClient(
         batteryPercent: Int,
         batteryTempC: Double,
         recordingDurationSec: Int,
-        lastError: String = ""
+        lastError: String = "",
+        lanStreamUrl: String = ""
     ): Result<CloudCameraDevice> = withContext(Dispatchers.IO) {
         runCatching {
             val session = getValidSession().getOrThrow()
@@ -190,6 +192,7 @@ class CamFirebaseClient(
             val cleanTemp = batteryTempC.coerceIn(-20.0, 100.0)
             val cleanRecSec = recordingDurationSec.coerceIn(0, 86400)
             val cleanErr = lastError.take(300)
+            val cleanLanUrl = lanStreamUrl.take(160)
 
             val mutableFields = buildJsonObject {
                 put("name", fsString(cleanName))
@@ -203,6 +206,7 @@ class CamFirebaseClient(
                 put("batteryTempC", fsDouble(cleanTemp))
                 put("recordingDurationSec", fsInt(cleanRecSec.toLong()))
                 put("lastError", fsString(cleanErr))
+                put("lanStreamUrl", fsString(cleanLanUrl))
                 put("lastSeenAt", fsTimestamp(nowIso))
                 put("updatedAt", fsTimestamp(nowIso))
             }
@@ -210,7 +214,7 @@ class CamFirebaseClient(
             val maskParams = listOf(
                 "name", "model", "online", "isStreaming", "isRecording",
                 "lensFacing", "torchOn", "batteryPercent", "batteryTempC",
-                "recordingDurationSec", "lastError", "lastSeenAt", "updatedAt"
+                "recordingDurationSec", "lastError", "lanStreamUrl", "lastSeenAt", "updatedAt"
             ).joinToString("&") { "updateMask.fieldPaths=$it" }
 
             val docUrl = "$docsBaseUrl/users/${session.uid}/devices/$deviceId"
@@ -236,6 +240,7 @@ class CamFirebaseClient(
                     put("batteryTempC", fsDouble(cleanTemp))
                     put("recordingDurationSec", fsInt(cleanRecSec.toLong()))
                     put("lastError", fsString(cleanErr))
+                    put("lanStreamUrl", fsString(cleanLanUrl))
                     put("lastSeenAt", fsTimestamp(nowIso))
                     put("createdAt", fsTimestamp(nowIso))
                     put("updatedAt", fsTimestamp(nowIso))
@@ -648,6 +653,7 @@ class CamFirebaseClient(
                 batteryTempC = fields.doubleVal("batteryTempC", 0.0),
                 recordingDurationSec = fields.intVal("recordingDurationSec", 0),
                 lastError = fields.str("lastError"),
+                lanStreamUrl = fields.str("lanStreamUrl"),
                 lastSeenAtMs = fields.tsMillis("lastSeenAt"),
                 viewerActiveUntilMs = fields.tsMillis("viewerActiveUntil")
             )

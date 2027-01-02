@@ -14,6 +14,7 @@ import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
@@ -21,6 +22,8 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.util.Base64
 import android.util.Size
+import android.view.OrientationEventListener
+import android.view.Surface
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
@@ -55,6 +58,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.text.SimpleDateFormat
@@ -70,6 +74,7 @@ data class CameraHostRuntimeState(
     val running: Boolean = false,
     val cameraReady: Boolean = false,
     val viewerWatching: Boolean = false,
+    val lanClientConnected: Boolean = false,
     val isRecording: Boolean = false,
     val recordingDurationSec: Int = 0,
     val lensFacing: String = "back",
@@ -94,9 +99,12 @@ class CameraMonitorService : LifecycleService() {
     private lateinit var sessionStore: CamSessionStore
     private lateinit var firebaseClient: CamFirebaseClient
     private lateinit var cameraExecutor: ExecutorService
+    private val lanServer = LocalLanMjpegServer()
 
+    private var orientationListener: OrientationEventListener? = null
     private var cameraProvider: ProcessCameraProvider? = null
     private var boundCamera: Camera? = null
+    private var imageAnalysis: ImageAnalysis? = null
     private var imageCapture: ImageCapture? = null
     private var videoCapture: VideoCapture<Recorder>? = null
     private var activeRecording: Recording? = null
@@ -104,9 +112,14 @@ class CameraMonitorService : LifecycleService() {
 
     private var syncJob: Job? = null
     private val frameUploadInFlight = AtomicBoolean(false)
-    private val lastFrameSentAtMs = AtomicLong(0L)
+    private val lastCloudFrameSentAtMs = AtomicLong(0L)
+    private val lastLanFrameSentAtMs = AtomicLong(0L)
+    private val lastLocalPreviewAtMs = AtomicLong(0L)
     private val frameSeq = AtomicLong(0L)
     private val forceOneShotFrame = AtomicBoolean(true)
+
+    @Volatile
+    private var currentTargetRotation: Int = Surface.ROTATION_0
 
     @Volatile
     private var currentLensFacing: String = "back"
@@ -126,6 +139,34 @@ class CameraMonitorService : LifecycleService() {
         firebaseClient = CamFirebaseClient(sessionStore)
         cameraExecutor = Executors.newSingleThreadExecutor()
         createNotificationChannel()
+        setupOrientationListener()
+    }
+
+    private fun setupOrientationListener() {
+        val listener = object : OrientationEventListener(applicationContext) {
+            override fun onOrientationChanged(orientation: Int) {
+                if (orientation == ORIENTATION_UNKNOWN) return
+                val nextRotation = when (orientation) {
+                    in 45..134 -> Surface.ROTATION_270
+                    in 135..224 -> Surface.ROTATION_180
+                    in 225..314 -> Surface.ROTATION_90
+                    else -> Surface.ROTATION_0
+                }
+                if (nextRotation != currentTargetRotation) {
+                    currentTargetRotation = nextRotation
+                    imageAnalysis?.targetRotation = nextRotation
+                    imageCapture?.targetRotation = nextRotation
+                    if (activeRecording == null) {
+                        videoCapture?.targetRotation = nextRotation
+                    }
+                    forceOneShotFrame.set(true)
+                }
+            }
+        }
+        if (listener.canDetectOrientation()) {
+            listener.enable()
+            orientationListener = listener
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -170,11 +211,12 @@ class CameraMonitorService : LifecycleService() {
         }
 
         startForegroundCompat()
+        lanServer.start()
         CameraMonitorStateHolder.update {
             it.copy(
                 running = true,
                 lastError = "",
-                lastStatusMessage = "正在初始化鏡頭與雲端連線..."
+                lastStatusMessage = "正在初始化鏡頭與高速串流..."
             )
         }
         startCameraX()
@@ -237,6 +279,7 @@ class CameraMonitorService : LifecycleService() {
 
         val analysis = ImageAnalysis.Builder()
             .setResolutionSelector(resolutionSelector)
+            .setTargetRotation(currentTargetRotation)
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
             .build()
             .apply {
@@ -246,6 +289,7 @@ class CameraMonitorService : LifecycleService() {
             }
 
         val capture = ImageCapture.Builder()
+            .setTargetRotation(currentTargetRotation)
             .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
             .build()
 
@@ -257,18 +301,20 @@ class CameraMonitorService : LifecycleService() {
                 )
             )
             .build()
-        val video = VideoCapture.withOutput(recorder)
+        val video = VideoCapture.Builder(recorder)
+            .setTargetRotation(currentTargetRotation)
+            .build()
 
         provider.unbindAll()
         val camera = try {
             provider.bindToLifecycle(this, selector, analysis, capture, video)
         } catch (_: Exception) {
-            // Some legacy old phones cannot bind 3 simultaneous camera streams; fall back to Analysis + ImageCapture
             provider.unbindAll()
             provider.bindToLifecycle(this, selector, analysis, capture)
         }
 
         boundCamera = camera
+        imageAnalysis = analysis
         imageCapture = capture
         videoCapture = video
         if (currentLensFacing == "front") {
@@ -292,73 +338,94 @@ class CameraMonitorService : LifecycleService() {
     private fun handleAnalysisFrame(proxy: ImageProxy) {
         try {
             val now = System.currentTimeMillis()
-            val viewerWatching = viewerActiveUntilMs > now
+            val lanWatching = lanServer.hasActiveClients
+            val cloudWatching = viewerActiveUntilMs > now
             val wantOneShot = forceOneShotFrame.get()
-            val shouldUpdateLocal = (now - lastFrameSentAtMs.get()) >= 450L
 
-            if (!viewerWatching && !wantOneShot && !shouldUpdateLocal) {
+            val needLanFrame = lanWatching && (now - lastLanFrameSentAtMs.get()) >= 55L
+            val needCloudFrame = (cloudWatching || wantOneShot) &&
+                !frameUploadInFlight.get() &&
+                (wantOneShot || (now - lastCloudFrameSentAtMs.get()) >= 130L)
+            val needLocalPreview = (now - lastLocalPreviewAtMs.get()) >= 350L
+
+            if (!needLanFrame && !needCloudFrame && !needLocalPreview) {
                 return
             }
 
-            if (frameUploadInFlight.get()) return
-            if (!wantOneShot && (now - lastFrameSentAtMs.get()) < 450L) return
+            val rawBmp = proxy.toBitmap()
+            val rotDeg = proxy.imageInfo.rotationDegrees
 
-            val bitmap = proxy.toBitmap()
-            val rotated = rotateAndScaleBitmap(bitmap, proxy.imageInfo.rotationDegrees, maxDim = 640)
-            if (rotated !== bitmap) bitmap.recycle()
+            // 1. High-speed LAN MJPEG stream (640px, quality 60, ~18 FPS) & local preview
+            if (needLanFrame || needLocalPreview) {
+                val lanBmp = rotateAndScaleBitmap(rawBmp, rotDeg, maxDim = 640)
+                val lanOut = ByteArrayOutputStream()
+                lanBmp.compress(Bitmap.CompressFormat.JPEG, 60, lanOut)
+                val lanBytes = lanOut.toByteArray()
+                if (lanBmp !== rawBmp) lanBmp.recycle()
 
-            val baos = ByteArrayOutputStream()
-            rotated.compress(Bitmap.CompressFormat.JPEG, 60, baos)
-            val jpegBytes = baos.toByteArray()
-            val width = rotated.width
-            val height = rotated.height
-            rotated.recycle()
-
-            CameraMonitorStateHolder.update {
-                it.copy(
-                    viewerWatching = viewerWatching,
-                    latestLocalPreviewJpeg = jpegBytes
-                )
-            }
-
-            if (!viewerWatching && !wantOneShot) {
-                lastFrameSentAtMs.set(now)
-                return
-            }
-
-            if (!sessionStore.loadSession().isSignedIn) return
-            if (!frameUploadInFlight.compareAndSet(false, true)) return
-
-            forceOneShotFrame.set(false)
-            lastFrameSentAtMs.set(now)
-            val seq = frameSeq.incrementAndGet()
-            val b64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
-            val deviceId = sessionStore.getOrCreateDeviceId()
-
-            lifecycleScope.launch(Dispatchers.IO) {
-                try {
-                    firebaseClient.uploadLiveFrame(
-                        deviceId = deviceId,
-                        frameBase64 = b64,
-                        seq = seq,
-                        width = width,
-                        height = height,
-                        lensFacing = currentLensFacing,
-                        isRecording = activeRecording != null,
-                        torchOn = currentTorchOn
-                    ).onSuccess {
-                        CameraMonitorStateHolder.update { s ->
-                            s.copy(framesUploaded = seq, lastError = "")
-                        }
-                    }.onFailure { err ->
-                        CameraMonitorStateHolder.update { s ->
-                            s.copy(lastError = "串流上傳失敗：${err.message}")
-                        }
+                if (needLanFrame) {
+                    lastLanFrameSentAtMs.set(now)
+                    lanServer.publishFrame(lanBytes)
+                }
+                if (needLocalPreview) {
+                    lastLocalPreviewAtMs.set(now)
+                    CameraMonitorStateHolder.update {
+                        it.copy(
+                            viewerWatching = cloudWatching || lanWatching,
+                            lanClientConnected = lanWatching,
+                            latestLocalPreviewJpeg = lanBytes
+                        )
                     }
-                } finally {
-                    frameUploadInFlight.set(false)
                 }
             }
+
+            // 2. Cloud Turbo Stream (lightweight 480px, quality 48, ~12-22KB, ~5-7 FPS across 4G/5G)
+            // Skip frequent cloud uploads if ONLY a LAN viewer is connected (unless one-shot requested)
+            val shouldPushCloud = needCloudFrame &&
+                (!lanWatching || wantOneShot || (now - lastCloudFrameSentAtMs.get()) >= 1200L)
+
+            if (shouldPushCloud && sessionStore.loadSession().isSignedIn && frameUploadInFlight.compareAndSet(false, true)) {
+                val cloudBmp = rotateAndScaleBitmap(rawBmp, rotDeg, maxDim = 480)
+                val cloudOut = ByteArrayOutputStream()
+                cloudBmp.compress(Bitmap.CompressFormat.JPEG, 48, cloudOut)
+                val cloudBytes = cloudOut.toByteArray()
+                val cw = cloudBmp.width
+                val ch = cloudBmp.height
+                if (cloudBmp !== rawBmp) cloudBmp.recycle()
+
+                forceOneShotFrame.set(false)
+                lastCloudFrameSentAtMs.set(now)
+                val seq = frameSeq.incrementAndGet()
+                val b64 = Base64.encodeToString(cloudBytes, Base64.NO_WRAP)
+                val deviceId = sessionStore.getOrCreateDeviceId()
+
+                lifecycleScope.launch(Dispatchers.IO) {
+                    try {
+                        firebaseClient.uploadLiveFrame(
+                            deviceId = deviceId,
+                            frameBase64 = b64,
+                            seq = seq,
+                            width = cw,
+                            height = ch,
+                            lensFacing = currentLensFacing,
+                            isRecording = activeRecording != null,
+                            torchOn = currentTorchOn
+                        ).onSuccess {
+                            CameraMonitorStateHolder.update { s ->
+                                s.copy(framesUploaded = seq, lastError = "")
+                            }
+                        }.onFailure { err ->
+                            CameraMonitorStateHolder.update { s ->
+                                s.copy(lastError = "串流上傳失敗：${err.message}")
+                            }
+                        }
+                    } finally {
+                        frameUploadInFlight.set(false)
+                    }
+                }
+            }
+
+            rawBmp.recycle()
         } catch (_: Throwable) {
             // Skip single bad frame safely
         } finally {
@@ -372,12 +439,13 @@ class CameraMonitorService : LifecycleService() {
             val deviceId = sessionStore.getOrCreateDeviceId()
             firebaseClient.upsertUserProfile()
 
-            var cycle = 0
             while (isActive) {
                 val now = System.currentTimeMillis()
-                val viewerWatching = viewerActiveUntilMs > now
+                val lanWatching = lanServer.hasActiveClients
+                val viewerWatching = viewerActiveUntilMs > now || lanWatching
                 val (battPct, battTemp) = readBatteryTelemetry()
                 val currentErr = CameraMonitorStateHolder.state.value.lastError
+                val currentLanUrl = lanServer.refreshLanUrl()
 
                 firebaseClient.syncCameraDeviceState(
                     deviceId = deviceId,
@@ -391,16 +459,19 @@ class CameraMonitorService : LifecycleService() {
                     batteryPercent = battPct,
                     batteryTempC = battTemp,
                     recordingDurationSec = recordingDurationSec,
-                    lastError = currentErr
+                    lastError = currentErr,
+                    lanStreamUrl = currentLanUrl
                 ).onSuccess { remoteDevice ->
                     viewerActiveUntilMs = remoteDevice.viewerActiveUntilMs
-                    val watchingNow = remoteDevice.isViewerActive(System.currentTimeMillis())
+                    val watchingNow = remoteDevice.isViewerActive(System.currentTimeMillis()) || lanServer.hasActiveClients
                     CameraMonitorStateHolder.update { s ->
                         s.copy(
                             viewerWatching = watchingNow,
+                            lanClientConnected = lanServer.hasActiveClients,
                             lastStatusMessage = when {
                                 activeRecording != null -> "錄影中 (${recordingDurationSec}s) · 遠端可控制"
-                                watchingNow -> "新手機正在觀看即時畫面"
+                                lanServer.hasActiveClients -> "新手機區網極速觀看中 (20 FPS)"
+                                watchingNow -> "新手機跨網路觀看中"
                                 else -> "監視器線上待命中 · 等待遠端連線"
                             }
                         )
@@ -412,15 +483,13 @@ class CameraMonitorService : LifecycleService() {
                     }
                 }
 
-                // Poll remote commands every cycle (~1.8s when viewer active, ~2.5s when idle)
                 firebaseClient.fetchPendingCommands(deviceId).onSuccess { commands ->
                     for (cmd in commands) {
                         handleRemoteCommand(cmd)
                     }
                 }
 
-                cycle++
-                delay(if (viewerActiveUntilMs > System.currentTimeMillis()) 1800L else 2600L)
+                delay(if (viewerWatching) 1500L else 2500L)
             }
         }
     }
@@ -446,6 +515,7 @@ class CameraMonitorService : LifecycleService() {
             markCommand(remoteCommandId, false, "相機尚未就緒")
             return
         }
+        capture.targetRotation = currentTargetRotation
 
         val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         val fileName = "DeskHubCam_$timestamp.jpg"
@@ -524,6 +594,7 @@ class CameraMonitorService : LifecycleService() {
 
         withContext(Dispatchers.Main) {
             runCatching {
+                vc.targetRotation = currentTargetRotation
                 val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
                 val fileName = "DeskHubCam_$timestamp.mp4"
                 activeRecordingPath = "Movies/DeskHubCam/$fileName"
@@ -673,6 +744,7 @@ class CameraMonitorService : LifecycleService() {
             withContext(NonCancellable + Dispatchers.IO) {
                 runCatching { activeRecording?.stop() }
                 activeRecording = null
+                lanServer.stop()
                 if (sessionStore.loadSession().isSignedIn) {
                     val (battPct, battTemp) = readBatteryTelemetry()
                     firebaseClient.syncCameraDeviceState(
@@ -687,7 +759,8 @@ class CameraMonitorService : LifecycleService() {
                         batteryPercent = battPct,
                         batteryTempC = battTemp,
                         recordingDurationSec = 0,
-                        lastError = ""
+                        lastError = "",
+                        lanStreamUrl = ""
                     )
                 }
             }
@@ -697,6 +770,9 @@ class CameraMonitorService : LifecycleService() {
 
     override fun onDestroy() {
         syncJob?.cancel()
+        orientationListener?.disable()
+        orientationListener = null
+        lanServer.stop()
         runCatching { activeRecording?.stop() }
         runCatching { cameraProvider?.unbindAll() }
         cameraExecutor.shutdownNow()
@@ -718,6 +794,16 @@ class CameraMonitorService : LifecycleService() {
     private fun encodeUriToPreviewBase64(uri: Uri): String? {
         return runCatching {
             val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
+            val exifRotation = runCatching {
+                val exif = ExifInterface(ByteArrayInputStream(bytes))
+                when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                    ExifInterface.ORIENTATION_ROTATE_90 -> 90
+                    ExifInterface.ORIENTATION_ROTATE_180 -> 180
+                    ExifInterface.ORIENTATION_ROTATE_270 -> 270
+                    else -> 0
+                }
+            }.getOrDefault(0)
+
             val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
             var sample = 1
@@ -726,7 +812,7 @@ class CameraMonitorService : LifecycleService() {
             }
             val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
             val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts) ?: return null
-            val scaled = rotateAndScaleBitmap(bmp, 0, maxDim = 960)
+            val scaled = rotateAndScaleBitmap(bmp, exifRotation, maxDim = 960)
             if (scaled !== bmp) bmp.recycle()
             val out = ByteArrayOutputStream()
             scaled.compress(Bitmap.CompressFormat.JPEG, 76, out)

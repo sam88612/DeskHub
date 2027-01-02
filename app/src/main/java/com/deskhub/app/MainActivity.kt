@@ -356,7 +356,8 @@ class MainActivity : ComponentActivity() {
                             cm.setPrimaryClip(android.content.ClipData.newPlainText("DeskHub Cam 網頁台", CamCloudConfig.WEB_VIEWER_URL))
                             android.widget.Toast.makeText(this, "已複製網頁遙控台網址！", android.widget.Toast.LENGTH_SHORT).show()
                         },
-                        onClearToast = { camViewModel.clearToast() }
+                        onClearToast = { camViewModel.clearToast() },
+                        onRotateViewerPreview = { camViewModel.rotateViewerPreview() }
                     )
                 } else {
                     DeskScreen(

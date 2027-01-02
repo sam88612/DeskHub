@@ -18,11 +18,22 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+
+enum class StreamTransportMode {
+    CONNECTING,
+    LAN_DIRECT,
+    CLOUD_TURBO
+}
 
 data class CamUiState(
     val session: CamAuthSession = CamAuthSession(),
@@ -31,7 +42,10 @@ data class CamUiState(
     val deviceName: String = "",
     val devices: List<CloudCameraDevice> = emptyList(),
     val selectedDeviceId: String? = null,
-    val remoteFrame: CloudLiveFrame? = null,
+    val remoteFrameJpeg: ByteArray? = null,
+    val remoteFrameSeq: Long = 0L,
+    val transportMode: StreamTransportMode = StreamTransportMode.CONNECTING,
+    val viewerRotationDegrees: Int = 0,
     val captures: List<CloudMediaCapture> = emptyList(),
     val isLoadingDevices: Boolean = false,
     val isSendingCommand: Boolean = false,
@@ -43,6 +57,10 @@ class CamMonitorViewModel(application: Application) : AndroidViewModel(applicati
     private val appContext = application.applicationContext
     private val sessionStore = CamSessionStore(appContext)
     private val firebaseClient = CamFirebaseClient(sessionStore)
+    private val lanHttpClient = OkHttpClient.Builder()
+        .connectTimeout(1500, TimeUnit.MILLISECONDS)
+        .readTimeout(4500, TimeUnit.MILLISECONDS)
+        .build()
 
     val hostRuntime: StateFlow<CameraHostRuntimeState> = CameraMonitorStateHolder.state
 
@@ -56,23 +74,28 @@ class CamMonitorViewModel(application: Application) : AndroidViewModel(applicati
     )
     val uiState: StateFlow<CamUiState> = _uiState.asStateFlow()
 
-    private var viewerPollingJob: Job? = null
+    private var viewerStreamJob: Job? = null
     private var heartbeatJob: Job? = null
+    private val localFrameCounter = AtomicLong(0L)
 
     fun setRole(role: CamDeviceRole) {
         sessionStore.setPreferredRole(role)
         _uiState.update { it.copy(role = role, errorMessage = null) }
         if (role == CamDeviceRole.VIEWER && _uiState.value.session.isSignedIn) {
             refreshDevices()
-            startViewerPolling()
+            startViewerStreaming()
         } else {
-            stopViewerPolling()
+            stopViewerStreaming()
         }
     }
 
     fun updateDeviceName(name: String) {
         sessionStore.setDeviceName(name)
         _uiState.update { it.copy(deviceName = name.take(80)) }
+    }
+
+    fun rotateViewerPreview() {
+        _uiState.update { it.copy(viewerRotationDegrees = (it.viewerRotationDegrees + 90) % 360) }
     }
 
     fun handleAuthRedirect(uri: Uri): Boolean {
@@ -94,7 +117,7 @@ class CamMonitorViewModel(application: Application) : AndroidViewModel(applicati
             firebaseClient.upsertUserProfile()
             if (_uiState.value.role == CamDeviceRole.VIEWER) {
                 refreshDevices()
-                startViewerPolling()
+                startViewerStreaming()
             }
         }
         return true
@@ -102,14 +125,15 @@ class CamMonitorViewModel(application: Application) : AndroidViewModel(applicati
 
     fun signOut() {
         stopCameraHost()
-        stopViewerPolling()
+        stopViewerStreaming()
         sessionStore.clearSession()
         _uiState.update {
             it.copy(
                 session = CamAuthSession(),
                 devices = emptyList(),
                 selectedDeviceId = null,
-                remoteFrame = null,
+                remoteFrameJpeg = null,
+                remoteFrameSeq = 0L,
                 captures = emptyList(),
                 errorMessage = null,
                 toastMessage = "已登出 Google 帳號"
@@ -137,14 +161,25 @@ class CamMonitorViewModel(application: Application) : AndroidViewModel(applicati
     fun onViewerScreenVisible(visible: Boolean) {
         if (visible && _uiState.value.role == CamDeviceRole.VIEWER && _uiState.value.session.isSignedIn) {
             refreshDevices()
-            startViewerPolling()
+            startViewerStreaming()
         } else {
-            stopViewerPolling()
+            stopViewerStreaming()
         }
     }
 
     fun selectDevice(deviceId: String) {
-        _uiState.update { it.copy(selectedDeviceId = deviceId, remoteFrame = null, errorMessage = null) }
+        _uiState.update {
+            it.copy(
+                selectedDeviceId = deviceId,
+                remoteFrameJpeg = null,
+                remoteFrameSeq = 0L,
+                transportMode = StreamTransportMode.CONNECTING,
+                viewerRotationDegrees = 0,
+                errorMessage = null
+            )
+        }
+        stopViewerStreaming()
+        startViewerStreaming()
         viewModelScope.launch {
             firebaseClient.pingViewerActive(deviceId)
             loadCaptures(deviceId)
@@ -262,7 +297,7 @@ class CamMonitorViewModel(application: Application) : AndroidViewModel(applicati
                     File(dir, fileName).writeBytes(bytes)
                 }
             }.onSuccess {
-                _uiState.update { it.copy(toastMessage = "已將遠端照片儲存至相簿 Pictures/DeskHubCam") }
+                _uiState.update { it.copy(toastMessage = "已存到本機相簿：Pictures/DeskHubCam") }
             }.onFailure { err ->
                 _uiState.update { it.copy(errorMessage = "儲存相片失敗：${err.message}") }
             }
@@ -279,8 +314,8 @@ class CamMonitorViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    private fun startViewerPolling() {
-        if (viewerPollingJob?.isActive == true) return
+    private fun startViewerStreaming() {
+        if (viewerStreamJob?.isActive == true) return
 
         heartbeatJob?.cancel()
         heartbeatJob = viewModelScope.launch(Dispatchers.IO) {
@@ -299,36 +334,137 @@ class CamMonitorViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
 
-        viewerPollingJob = viewModelScope.launch(Dispatchers.IO) {
+        viewerStreamJob = viewModelScope.launch(Dispatchers.IO) {
+            var lastCloudSeq = -1L
+            var lastLanAttemptMs = 0L
+
             while (isActive) {
-                val sel = _uiState.value.selectedDeviceId
-                if (sel != null) {
-                    firebaseClient.fetchLiveFrame(sel).onSuccess { frame ->
-                        if (frame != null) {
-                            _uiState.update { state ->
-                                if (state.remoteFrame?.seq != frame.seq) {
-                                    state.copy(remoteFrame = frame)
-                                } else {
-                                    state
-                                }
+                val selId = _uiState.value.selectedDeviceId
+                val device = _uiState.value.devices.firstOrNull { it.deviceId == selId }
+                if (selId == null || device == null) {
+                    delay(350L)
+                    continue
+                }
+
+                // 1. Try high-speed LAN MJPEG direct stream if same Wi-Fi (re-attempt every 20s if failed)
+                val lanUrl = device.lanStreamUrl
+                if (lanUrl.isNotBlank() && device.isEffectivelyOnline() && (System.currentTimeMillis() - lastLanAttemptMs) > 20_000L) {
+                    lastLanAttemptMs = System.currentTimeMillis()
+                    val streamedOverLan = runLanMjpegLoop(lanUrl) { jpegBytes ->
+                        val nextSeq = localFrameCounter.incrementAndGet()
+                        _uiState.update {
+                            it.copy(
+                                remoteFrameJpeg = jpegBytes,
+                                remoteFrameSeq = nextSeq,
+                                transportMode = StreamTransportMode.LAN_DIRECT
+                            )
+                        }
+                    }
+                    if (streamedOverLan) {
+                        // LAN stream ran for a while then disconnected; retry shortly
+                        lastLanAttemptMs = System.currentTimeMillis() - 18_000L
+                        continue
+                    }
+                }
+
+                // 2. Fallback: Cloud Turbo Polling (lightweight 480px JPEG every ~140ms)
+                _uiState.update {
+                    if (it.transportMode != StreamTransportMode.CLOUD_TURBO) {
+                        it.copy(transportMode = StreamTransportMode.CLOUD_TURBO)
+                    } else it
+                }
+                firebaseClient.fetchLiveFrame(selId).onSuccess { frame ->
+                    if (frame != null && frame.seq != lastCloudSeq) {
+                        lastCloudSeq = frame.seq
+                        val bytes = runCatching { Base64.decode(frame.frameBase64, Base64.DEFAULT) }.getOrNull()
+                        if (bytes != null && bytes.isNotEmpty()) {
+                            val nextSeq = localFrameCounter.incrementAndGet()
+                            _uiState.update {
+                                it.copy(
+                                    remoteFrameJpeg = bytes,
+                                    remoteFrameSeq = nextSeq,
+                                    transportMode = StreamTransportMode.CLOUD_TURBO
+                                )
                             }
                         }
                     }
                 }
-                delay(650L)
+                delay(140L)
             }
         }
     }
 
-    private fun stopViewerPolling() {
-        viewerPollingJob?.cancel()
-        viewerPollingJob = null
+    /**
+     * Streams multipart MJPEG frames directly from the old phone over local Wi-Fi.
+     * Returns true if at least one frame was received before disconnect, false if unreachable.
+     */
+    private fun runLanMjpegLoop(
+        url: String,
+        onFrame: (ByteArray) -> Unit
+    ): Boolean {
+        var receivedAny = false
+        val req = Request.Builder().url(url).get().build()
+        val call = lanHttpClient.newCall(req)
+        try {
+            call.execute().use { resp ->
+                if (!resp.isSuccessful) return false
+                val input = BufferedInputStream(resp.body?.byteStream() ?: return false, 32 * 1024)
+                while (viewerStreamJob?.isActive == true) {
+                    val contentLength = readPartContentLength(input) ?: break
+                    if (contentLength <= 0 || contentLength > 600_000) break
+                    val buf = ByteArray(contentLength)
+                    var offset = 0
+                    while (offset < contentLength) {
+                        val read = input.read(buf, offset, contentLength - offset)
+                        if (read == -1) return receivedAny
+                        offset += read
+                    }
+                    receivedAny = true
+                    onFrame(buf)
+                }
+            }
+        } catch (_: Throwable) {
+            // Unreachable (outside Wi-Fi) or cancelled
+        } finally {
+            call.cancel()
+        }
+        return receivedAny
+    }
+
+    private fun readPartContentLength(input: BufferedInputStream): Int? {
+        var contentLength = -1
+        while (true) {
+            val line = readAsciiLine(input) ?: return null
+            if (line.isEmpty()) {
+                if (contentLength > 0) return contentLength
+                continue
+            }
+            if (line.startsWith("Content-Length:", ignoreCase = true)) {
+                contentLength = line.substringAfter(':').trim().toIntOrNull() ?: -1
+            }
+        }
+    }
+
+    private fun readAsciiLine(input: BufferedInputStream): String? {
+        val out = ByteArrayOutputStream(64)
+        while (true) {
+            val b = input.read()
+            if (b == -1) return if (out.size() == 0) null else out.toString("ISO-8859-1")
+            if (b == '\n'.code) break
+            if (b != '\r'.code) out.write(b)
+        }
+        return out.toString("ISO-8859-1")
+    }
+
+    private fun stopViewerStreaming() {
+        viewerStreamJob?.cancel()
+        viewerStreamJob = null
         heartbeatJob?.cancel()
         heartbeatJob = null
     }
 
     override fun onCleared() {
-        stopViewerPolling()
+        stopViewerStreaming()
         super.onCleared()
     }
 }

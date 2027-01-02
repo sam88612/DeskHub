@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Rotate90DegreesCw
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Button
@@ -59,6 +60,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -93,7 +95,8 @@ fun CamMonitorScreen(
     onDeleteDevice: (String) -> Unit,
     onOpenWebViewer: () -> Unit,
     onCopyWebViewerUrl: () -> Unit,
-    onClearToast: () -> Unit
+    onClearToast: () -> Unit,
+    onRotateViewerPreview: () -> Unit = {}
 ) {
     DisposableEffect(uiState.role, uiState.session.isSignedIn) {
         onViewerVisibleChanged(true)
@@ -263,7 +266,8 @@ fun CamMonitorScreen(
                     onSaveCapture = onSaveCapture,
                     onDeleteCapture = onDeleteCapture,
                     onDeleteDevice = onDeleteDevice,
-                    onOpenWebViewer = onOpenWebViewer
+                    onOpenWebViewer = onOpenWebViewer,
+                    onRotateViewerPreview = onRotateViewerPreview
                 )
             }
         }
@@ -521,7 +525,8 @@ private fun RemoteViewerPanel(
     onSaveCapture: (CloudMediaCapture) -> Unit,
     onDeleteCapture: (String) -> Unit,
     onDeleteDevice: (String) -> Unit,
-    onOpenWebViewer: () -> Unit
+    onOpenWebViewer: () -> Unit,
+    onRotateViewerPreview: () -> Unit
 ) {
     val selected = uiState.devices.firstOrNull { it.deviceId == uiState.selectedDeviceId }
     val selectedOnline = selected?.isEffectivelyOnline() == true
@@ -624,38 +629,53 @@ private fun RemoteViewerPanel(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
+                IconButton(onClick = onRotateViewerPreview) {
+                    Icon(Icons.Rounded.Rotate90DegreesCw, contentDescription = "旋轉畫面", tint = Color(0xFF38BDF8))
+                }
                 IconButton(onClick = { onDeleteDevice(selected.deviceId) }) {
                     Icon(Icons.Rounded.Delete, contentDescription = "移除裝置", tint = Color(0xFFFDA4AF))
+                }
+            }
+
+            val frameBmp = remember(uiState.remoteFrameSeq) {
+                uiState.remoteFrameJpeg?.let { bytes ->
+                    runCatching {
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                    }.getOrNull()
+                }
+            }
+            val stageAspect = remember(frameBmp?.width, frameBmp?.height, uiState.viewerRotationDegrees) {
+                if (frameBmp != null && frameBmp.width > 0 && frameBmp.height > 0) {
+                    val rotated = uiState.viewerRotationDegrees % 180 != 0
+                    val w = if (rotated) frameBmp.height.toFloat() else frameBmp.width.toFloat()
+                    val h = if (rotated) frameBmp.width.toFloat() else frameBmp.height.toFloat()
+                    (w / h).coerceIn(0.75f, 1.85f)
+                } else {
+                    4f / 3f
                 }
             }
 
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
+                    .aspectRatio(stageAspect)
                     .clip(RoundedCornerShape(14.dp))
                     .background(Color(0xFF030508))
                     .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(14.dp)),
                 contentAlignment = Alignment.Center
             ) {
-                val frameBmp = remember(uiState.remoteFrame?.seq) {
-                    uiState.remoteFrame?.frameBase64?.let { b64 ->
-                        runCatching {
-                            val bytes = Base64.decode(b64, Base64.DEFAULT)
-                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-                        }.getOrNull()
-                    }
-                }
                 if (frameBmp != null) {
                     Image(
                         bitmap = frameBmp,
                         contentDescription = "遠端即時畫面",
                         contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer(rotationZ = uiState.viewerRotationDegrees.toFloat())
                     )
                 } else {
                     Text(
-                        text = if (selectedOnline) "正在喚醒舊手機鏡頭串流（1–3 秒）..." else "此舊手機目前離線",
+                        text = if (selectedOnline) "正在喚醒舊手機鏡頭串流（1–2 秒）..." else "此舊手機目前離線",
                         color = Color(0xFF93A1B8),
                         fontSize = 13.sp
                     )
@@ -677,6 +697,17 @@ private fun RemoteViewerPanel(
                         bg = Color(0xBB080A0F),
                         fg = if (selected.isRecording) Color(0xFFFB7185) else if (selectedOnline) Color(0xFF34D399) else Color(0xFF94A3B8)
                     )
+                    if (selectedOnline) {
+                        StatusBadge(
+                            text = when (uiState.transportMode) {
+                                StreamTransportMode.LAN_DIRECT -> "區網直連 · 極速"
+                                StreamTransportMode.CLOUD_TURBO -> "雲端跨網 · 高速"
+                                StreamTransportMode.CONNECTING -> "連線中..."
+                            },
+                            bg = Color(0xBB080A0F),
+                            fg = if (uiState.transportMode == StreamTransportMode.LAN_DIRECT) Color(0xFF34D399) else Color(0xFF38BDF8)
+                        )
+                    }
                 }
             }
 

@@ -2,10 +2,10 @@ rules_version = '2';
 
 // Assumed Data Model:
 // - Collection /users/{userId} -> fields: uid (string, required, immutable, == userId, <= 128), displayName (string, optional, <= 100), updatedAt (timestamp, required)
-// - Collection /users/{userId}/devices/{deviceId} -> fields: ownerId (string, required, immutable, == userId), deviceId (string, required, immutable, == path deviceId, <= 80), name (string, <= 80), model (string, <= 80), online (bool), isStreaming (bool), isRecording (bool), lensFacing ('back'|'front'), torchOn (bool), batteryPercent (int, -1..100), batteryTempC (number, -20..100), recordingDurationSec (int, 0..86400), lastError (string, optional, <= 300), lastSeenAt (timestamp), viewerActiveUntil (timestamp, optional), createdAt (timestamp, immutable), updatedAt (timestamp)
-// - Collection /users/{userId}/devices/{deviceId}/live/{frameSlot} (frameSlot == 'current') -> fields: ownerId (string, immutable, == userId), deviceId (string, immutable, == path deviceId), frameBase64 (string, <= 450000), seq (int, >= 0), width (int, 1..4096), height (int, 1..4096), lensFacing ('back'|'front'), isRecording (bool), torchOn (bool), capturedAt (timestamp)
-// - Collection /users/{userId}/devices/{deviceId}/commands/{commandId} -> fields: ownerId (string, immutable, == userId), deviceId (string, immutable, == path deviceId), action (enum, immutable), status ('pending'|'done'|'failed'), resultMessage (string, optional, <= 300), createdAt (timestamp, immutable), executedAt (timestamp, optional)
-// - Collection /users/{userId}/devices/{deviceId}/captures/{captureId} -> fields: ownerId (string, immutable, == userId), deviceId (string, immutable, == path deviceId), type ('photo'|'video', immutable), thumbnailBase64 (string, optional, <= 600000), localPath (string, optional, <= 300), durationSec (int, optional, 0..86400), createdAt (timestamp, immutable)
+// - Collection /users/{userId}/devices/{deviceId} -> fields: ownerId (string, required, immutable, == userId), deviceId (string, required, immutable, == path deviceId, 1..80, ^[a-zA-Z0-9_-]+$), name (string, <= 80), model (string, <= 80), online (bool), isStreaming (bool), isRecording (bool), lensFacing ('back'|'front'), torchOn (bool), batteryPercent (int, -1..100), batteryTempC (number, -20..100), recordingDurationSec (int, 0..86400), lastError (string, optional, <= 300), lanStreamUrl (string, optional, <= 160, empty or private RFC-1918 http URL), lastSeenAt (timestamp), viewerActiveUntil (timestamp, optional), createdAt (timestamp, immutable), updatedAt (timestamp)
+// - Collection /users/{userId}/devices/{deviceId}/live/{frameSlot} (frameSlot == 'current') -> fields: ownerId (string, immutable, == userId), deviceId (string, immutable, == path deviceId, valid deviceId), frameBase64 (string, <= 450000), seq (int, >= 0), width (int, 1..4096), height (int, 1..4096), lensFacing ('back'|'front'), isRecording (bool), torchOn (bool), capturedAt (timestamp)
+// - Collection /users/{userId}/devices/{deviceId}/commands/{commandId} -> fields: ownerId (string, immutable, == userId), deviceId (string, immutable, == path deviceId, valid deviceId), action (enum, immutable), status ('pending'|'done'|'failed'), resultMessage (string, optional, <= 300), createdAt (timestamp, immutable), executedAt (timestamp, optional)
+// - Collection /users/{userId}/devices/{deviceId}/captures/{captureId} -> fields: ownerId (string, immutable, == userId), deviceId (string, immutable, == path deviceId, valid deviceId), type ('photo'|'video', immutable), thumbnailBase64 (string, optional, <= 600000), localPath (string, optional, <= 300), durationSec (int, optional, 0..86400), createdAt (timestamp, immutable)
 //
 // Access Matrix:
 // - All paths under /users/{userId}/** are strictly owner-only (request.auth != null && request.auth.uid == userId).
@@ -24,6 +24,22 @@ service cloud.firestore {
 
     function areImmutableFieldsUnchanged(fields) {
       return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidDeviceId(val) {
+      return val is string
+        && val.size() >= 1
+        && val.size() <= 80
+        && val.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function isValidLanStreamUrl(val) {
+      return val is string
+        && val.size() <= 160
+        && (
+          val == ''
+          || val.matches('^http://(10[.][0-9]{1,3}[.][0-9]{1,3}[.][0-9]{1,3}|192[.]168[.][0-9]{1,3}[.][0-9]{1,3}|172[.](1[6-9]|2[0-9]|3[0-1])[.][0-9]{1,3}[.][0-9]{1,3}):[0-9]{2,5}/stream[?]t=[a-zA-Z0-9_-]{8,64}$')
+        );
     }
 
     function isValidLensFacing(val) {
@@ -64,13 +80,11 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerId', 'deviceId', 'name', 'model', 'online', 'isStreaming',
           'isRecording', 'lensFacing', 'torchOn', 'batteryPercent', 'batteryTempC',
-          'recordingDurationSec', 'lastError', 'lastSeenAt', 'viewerActiveUntil',
+          'recordingDurationSec', 'lastError', 'lanStreamUrl', 'lastSeenAt', 'viewerActiveUntil',
           'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId == userId
-        && data.deviceId is string && data.deviceId == deviceId
-        && data.deviceId.size() >= 1 && data.deviceId.size() <= 80
-        && data.deviceId.matches('^[a-zA-Z0-9_-]+$')
+        && isValidDeviceId(data.deviceId) && data.deviceId == deviceId
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
         && data.model is string && data.model.size() >= 1 && data.model.size() <= 80
         && data.online is bool
@@ -82,6 +96,7 @@ service cloud.firestore {
         && data.batteryTempC is number && data.batteryTempC >= -20 && data.batteryTempC <= 100
         && data.recordingDurationSec is int && data.recordingDurationSec >= 0 && data.recordingDurationSec <= 86400
         && (!('lastError' in data) || (data.lastError is string && data.lastError.size() <= 300))
+        && (!('lanStreamUrl' in data) || isValidLanStreamUrl(data.lanStreamUrl))
         && data.lastSeenAt is timestamp
         && (!('viewerActiveUntil' in data) || data.viewerActiveUntil is timestamp)
         && data.createdAt is timestamp
@@ -98,7 +113,7 @@ service cloud.firestore {
           'lensFacing', 'isRecording', 'torchOn', 'capturedAt'
         ])
         && data.ownerId is string && data.ownerId == userId
-        && data.deviceId is string && data.deviceId == deviceId
+        && isValidDeviceId(data.deviceId) && data.deviceId == deviceId
         && data.frameBase64 is string && data.frameBase64.size() <= 450000
         && data.seq is int && data.seq >= 0
         && data.width is int && data.width >= 1 && data.width <= 4096
@@ -113,7 +128,7 @@ service cloud.firestore {
       return data.keys().hasAll(['ownerId', 'deviceId', 'action', 'status', 'createdAt'])
         && data.keys().hasOnly(['ownerId', 'deviceId', 'action', 'status', 'resultMessage', 'createdAt', 'executedAt'])
         && data.ownerId is string && data.ownerId == userId
-        && data.deviceId is string && data.deviceId == deviceId
+        && isValidDeviceId(data.deviceId) && data.deviceId == deviceId
         && isValidAction(data.action)
         && isValidCommandStatus(data.status)
         && (!('resultMessage' in data) || (data.resultMessage is string && data.resultMessage.size() <= 300))
@@ -125,7 +140,7 @@ service cloud.firestore {
       return data.keys().hasAll(['ownerId', 'deviceId', 'type', 'createdAt'])
         && data.keys().hasOnly(['ownerId', 'deviceId', 'type', 'thumbnailBase64', 'localPath', 'durationSec', 'createdAt'])
         && data.ownerId is string && data.ownerId == userId
-        && data.deviceId is string && data.deviceId == deviceId
+        && isValidDeviceId(data.deviceId) && data.deviceId == deviceId
         && data.type is string && (data.type == 'photo' || data.type == 'video')
         && (!('thumbnailBase64' in data) || (data.thumbnailBase64 is string && data.thumbnailBase64.size() <= 600000))
         && (!('localPath' in data) || (data.localPath is string && data.localPath.size() <= 300))
@@ -149,7 +164,8 @@ service cloud.firestore {
           && areImmutableFieldsUnchanged(['ownerId', 'deviceId', 'createdAt']);
 
         match /live/{frameSlot} {
-          allow get, list, delete: if isOwner(userId) && frameSlot == 'current';
+          allow get, delete: if isOwner(userId) && frameSlot == 'current';
+          allow list: if false;
           allow create: if isOwner(userId) && frameSlot == 'current'
             && isValidLiveFrame(request.resource.data, userId, deviceId);
           allow update: if isOwner(userId) && frameSlot == 'current'
@@ -161,10 +177,14 @@ service cloud.firestore {
           allow get, list, delete: if isOwner(userId);
           allow create: if isOwner(userId)
             && isValidRemoteCommand(request.resource.data, userId, deviceId)
-            && request.resource.data.status == 'pending';
+            && request.resource.data.status == 'pending'
+            && !('resultMessage' in request.resource.data)
+            && !('executedAt' in request.resource.data);
           allow update: if isOwner(userId)
             && isValidRemoteCommand(request.resource.data, userId, deviceId)
-            && areImmutableFieldsUnchanged(['ownerId', 'deviceId', 'action', 'createdAt']);
+            && areImmutableFieldsUnchanged(['ownerId', 'deviceId', 'action', 'createdAt'])
+            && resource.data.status == 'pending'
+            && (request.resource.data.status == 'done' || request.resource.data.status == 'failed');
         }
 
         match /captures/{captureId} {
