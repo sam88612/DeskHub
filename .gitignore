@@ -11,4 +11,5 @@
 *.log
 cam-web/node_modules/
 cam-web/dist/
+app/libs/libwebrtc.aar
 

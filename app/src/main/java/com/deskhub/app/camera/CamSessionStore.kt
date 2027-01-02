@@ -97,6 +97,14 @@ class CamSessionStore(context: Context) {
         prefs.edit().putString(KEY_ROLE, role.wireValue).apply()
     }
 
+    fun isLanDirectEnabled(): Boolean {
+        return prefs.getBoolean(KEY_LAN_DIRECT_ENABLED, true)
+    }
+
+    fun setLanDirectEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_LAN_DIRECT_ENABLED, enabled).apply()
+    }
+
     companion object {
         private const val KEY_UID = "uid"
         private const val KEY_EMAIL = "email"
@@ -107,6 +115,7 @@ class CamSessionStore(context: Context) {
         private const val KEY_DEVICE_ID = "device_id"
         private const val KEY_DEVICE_NAME = "device_name"
         private const val KEY_ROLE = "preferred_role"
+        private const val KEY_LAN_DIRECT_ENABLED = "lan_direct_enabled"
 
         /**
          * Parses `deskhubcam://auth#idToken=...&refreshToken=...&uid=...&email=...&displayName=...`

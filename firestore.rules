@@ -6,6 +6,7 @@ rules_version = '2';
 // - Collection /users/{userId}/devices/{deviceId}/live/{frameSlot} (frameSlot == 'current') -> fields: ownerId (string, immutable, == userId), deviceId (string, immutable, == path deviceId, valid deviceId), frameBase64 (string, <= 450000), seq (int, >= 0), width (int, 1..4096), height (int, 1..4096), lensFacing ('back'|'front'), isRecording (bool), torchOn (bool), capturedAt (timestamp)
 // - Collection /users/{userId}/devices/{deviceId}/commands/{commandId} -> fields: ownerId (string, immutable, == userId), deviceId (string, immutable, == path deviceId, valid deviceId), action (enum, immutable), status ('pending'|'done'|'failed'), resultMessage (string, optional, <= 300), createdAt (timestamp, immutable), executedAt (timestamp, optional)
 // - Collection /users/{userId}/devices/{deviceId}/captures/{captureId} -> fields: ownerId (string, immutable, == userId), deviceId (string, immutable, == path deviceId, valid deviceId), type ('photo'|'video', immutable), thumbnailBase64 (string, optional, <= 600000), localPath (string, optional, <= 300), durationSec (int, optional, 0..86400), createdAt (timestamp, immutable)
+// - Collection /users/{userId}/devices/{deviceId}/rtc/{slot} (slot == 'active') -> fields: ownerId (string, immutable, == userId), deviceId (string, immutable, == path deviceId, valid deviceId), sessionId (string, 8..64, ^[a-zA-Z0-9_-]+$), state ('offering'|'answered'|'closed'), offerSdp (string, optional, <= 32000), answerSdp (string, optional, <= 32000), viewerCandidates (string, optional, <= 32000), hostCandidates (string, optional, <= 32000), updatedAt (timestamp)
 //
 // Access Matrix:
 // - All paths under /users/{userId}/** are strictly owner-only (request.auth != null && request.auth.uid == userId).
@@ -53,7 +54,9 @@ service cloud.firestore {
         val == 'STOP_RECORD' ||
         val == 'SWITCH_CAMERA' ||
         val == 'TOGGLE_TORCH' ||
-        val == 'REQUEST_FRAME'
+        val == 'REQUEST_FRAME' ||
+        val == 'PAUSE_CAMERA' ||
+        val == 'RESUME_CAMERA'
       );
     }
 
@@ -80,7 +83,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerId', 'deviceId', 'name', 'model', 'online', 'isStreaming',
           'isRecording', 'lensFacing', 'torchOn', 'batteryPercent', 'batteryTempC',
-          'recordingDurationSec', 'lastError', 'lanStreamUrl', 'lastSeenAt', 'viewerActiveUntil',
+          'recordingDurationSec', 'lastError', 'lanStreamUrl', 'cameraPaused', 'lastSeenAt', 'viewerActiveUntil',
           'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId == userId
@@ -97,6 +100,7 @@ service cloud.firestore {
         && data.recordingDurationSec is int && data.recordingDurationSec >= 0 && data.recordingDurationSec <= 86400
         && (!('lastError' in data) || (data.lastError is string && data.lastError.size() <= 300))
         && (!('lanStreamUrl' in data) || isValidLanStreamUrl(data.lanStreamUrl))
+        && (!('cameraPaused' in data) || data.cameraPaused is bool)
         && data.lastSeenAt is timestamp
         && (!('viewerActiveUntil' in data) || data.viewerActiveUntil is timestamp)
         && data.createdAt is timestamp
@@ -148,6 +152,27 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidRtcSignal(data, userId, deviceId) {
+      return data.keys().hasAll(['ownerId', 'deviceId', 'sessionId', 'state', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'deviceId', 'sessionId', 'state',
+          'offerSdp', 'answerSdp', 'viewerCandidates', 'hostCandidates', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId
+        && isValidDeviceId(data.deviceId) && data.deviceId == deviceId
+        && data.sessionId is string
+        && data.sessionId.size() >= 8
+        && data.sessionId.size() <= 64
+        && data.sessionId.matches('^[a-zA-Z0-9_-]+$')
+        && data.state is string
+        && (data.state == 'offering' || data.state == 'answered' || data.state == 'closed')
+        && (!('offerSdp' in data) || (data.offerSdp is string && data.offerSdp.size() <= 32000))
+        && (!('answerSdp' in data) || (data.answerSdp is string && data.answerSdp.size() <= 32000))
+        && (!('viewerCandidates' in data) || (data.viewerCandidates is string && data.viewerCandidates.size() <= 32000))
+        && (!('hostCandidates' in data) || (data.hostCandidates is string && data.hostCandidates.size() <= 32000))
+        && data.updatedAt is timestamp;
+    }
+
     match /users/{userId} {
       allow get, delete: if isOwner(userId);
       allow list: if false;
@@ -194,6 +219,16 @@ service cloud.firestore {
           allow update: if isOwner(userId)
             && isValidMediaCapture(request.resource.data, userId, deviceId)
             && areImmutableFieldsUnchanged(['ownerId', 'deviceId', 'type', 'createdAt']);
+        }
+
+        match /rtc/{slot} {
+          allow get, delete: if isOwner(userId) && slot == 'active';
+          allow list: if false;
+          allow create: if isOwner(userId) && slot == 'active'
+            && isValidRtcSignal(request.resource.data, userId, deviceId);
+          allow update: if isOwner(userId) && slot == 'active'
+            && isValidRtcSignal(request.resource.data, userId, deviceId)
+            && areImmutableFieldsUnchanged(['ownerId', 'deviceId']);
         }
       }
     }

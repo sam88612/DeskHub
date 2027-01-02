@@ -36,6 +36,7 @@ data class CloudCameraDevice(
     val recordingDurationSec: Int,
     val lastError: String = "",
     val lanStreamUrl: String = "",
+    val cameraPaused: Boolean = false,
     val lastSeenAtMs: Long = 0L,
     val viewerActiveUntilMs: Long = 0L
 ) {
@@ -74,6 +75,16 @@ data class CloudMediaCapture(
     val localPath: String? = null,
     val durationSec: Int = 0,
     val createdAtMs: Long = 0L
+)
+
+data class RtcSignalSession(
+    val sessionId: String,
+    val state: String,
+    val offerSdp: String = "",
+    val answerSdp: String = "",
+    val viewerCandidatesJson: String = "[]",
+    val hostCandidatesJson: String = "[]",
+    val updatedAtMs: Long = 0L
 )
 
 class CamFirebaseClient(
@@ -180,7 +191,8 @@ class CamFirebaseClient(
         batteryTempC: Double,
         recordingDurationSec: Int,
         lastError: String = "",
-        lanStreamUrl: String = ""
+        lanStreamUrl: String = "",
+        cameraPaused: Boolean = false
     ): Result<CloudCameraDevice> = withContext(Dispatchers.IO) {
         runCatching {
             val session = getValidSession().getOrThrow()
@@ -207,6 +219,7 @@ class CamFirebaseClient(
                 put("recordingDurationSec", fsInt(cleanRecSec.toLong()))
                 put("lastError", fsString(cleanErr))
                 put("lanStreamUrl", fsString(cleanLanUrl))
+                put("cameraPaused", fsBool(cameraPaused))
                 put("lastSeenAt", fsTimestamp(nowIso))
                 put("updatedAt", fsTimestamp(nowIso))
             }
@@ -214,7 +227,7 @@ class CamFirebaseClient(
             val maskParams = listOf(
                 "name", "model", "online", "isStreaming", "isRecording",
                 "lensFacing", "torchOn", "batteryPercent", "batteryTempC",
-                "recordingDurationSec", "lastError", "lanStreamUrl", "lastSeenAt", "updatedAt"
+                "recordingDurationSec", "lastError", "lanStreamUrl", "cameraPaused", "lastSeenAt", "updatedAt"
             ).joinToString("&") { "updateMask.fieldPaths=$it" }
 
             val docUrl = "$docsBaseUrl/users/${session.uid}/devices/$deviceId"
@@ -241,6 +254,7 @@ class CamFirebaseClient(
                     put("recordingDurationSec", fsInt(cleanRecSec.toLong()))
                     put("lastError", fsString(cleanErr))
                     put("lanStreamUrl", fsString(cleanLanUrl))
+                    put("cameraPaused", fsBool(cameraPaused))
                     put("lastSeenAt", fsTimestamp(nowIso))
                     put("createdAt", fsTimestamp(nowIso))
                     put("updatedAt", fsTimestamp(nowIso))
@@ -525,6 +539,134 @@ class CamFirebaseClient(
         }
     }
 
+    // ---- WebRTC Signaling (/users/{uid}/devices/{deviceId}/rtc/active) ----
+
+    suspend fun fetchRtcSignal(deviceId: String): Result<RtcSignalSession?> = withContext(Dispatchers.IO) {
+        runCatching {
+            val session = getValidSession().getOrThrow()
+            val resp = executeAuthorizedRaw(
+                session = session,
+                method = "GET",
+                url = "$docsBaseUrl/users/${session.uid}/devices/$deviceId/rtc/active"
+            )
+            if (resp.code == 404) return@runCatching null
+            if (!resp.isSuccessful) {
+                error("讀取 WebRTC 信令失敗 (HTTP ${resp.code})")
+            }
+            parseRtcSignal(json.parseToJsonElement(resp.body).jsonObject)
+        }
+    }
+
+    suspend fun writeRtcOffer(
+        deviceId: String,
+        sessionId: String,
+        offerSdp: String,
+        viewerCandidatesJson: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val session = getValidSession().getOrThrow()
+            val fields = buildJsonObject {
+                put("ownerId", fsString(session.uid))
+                put("deviceId", fsString(deviceId))
+                put("sessionId", fsString(sessionId.take(64)))
+                put("state", fsString("offering"))
+                put("offerSdp", fsString(offerSdp.take(32_000)))
+                put("answerSdp", fsString(""))
+                put("viewerCandidates", fsString(viewerCandidatesJson.take(32_000)))
+                put("hostCandidates", fsString("[]"))
+                put("updatedAt", fsTimestamp(isoNow()))
+            }
+            executeAuthorized(
+                session = session,
+                method = "PATCH",
+                url = "$docsBaseUrl/users/${session.uid}/devices/$deviceId/rtc/active",
+                bodyJson = buildJsonObject { put("fields", fields) }.toString()
+            )
+            Unit
+        }
+    }
+
+    suspend fun updateRtcViewerCandidates(
+        deviceId: String,
+        viewerCandidatesJson: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val session = getValidSession().getOrThrow()
+            val fields = buildJsonObject {
+                put("viewerCandidates", fsString(viewerCandidatesJson.take(32_000)))
+                put("updatedAt", fsTimestamp(isoNow()))
+            }
+            val mask = "updateMask.fieldPaths=viewerCandidates&updateMask.fieldPaths=updatedAt"
+            executeAuthorized(
+                session = session,
+                method = "PATCH",
+                url = "$docsBaseUrl/users/${session.uid}/devices/$deviceId/rtc/active?$mask",
+                bodyJson = buildJsonObject { put("fields", fields) }.toString()
+            )
+            Unit
+        }
+    }
+
+    suspend fun writeRtcAnswer(
+        deviceId: String,
+        answerSdp: String,
+        hostCandidatesJson: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val session = getValidSession().getOrThrow()
+            val fields = buildJsonObject {
+                put("state", fsString("answered"))
+                put("answerSdp", fsString(answerSdp.take(32_000)))
+                put("hostCandidates", fsString(hostCandidatesJson.take(32_000)))
+                put("updatedAt", fsTimestamp(isoNow()))
+            }
+            val mask = "updateMask.fieldPaths=state&updateMask.fieldPaths=answerSdp&updateMask.fieldPaths=hostCandidates&updateMask.fieldPaths=updatedAt"
+            executeAuthorized(
+                session = session,
+                method = "PATCH",
+                url = "$docsBaseUrl/users/${session.uid}/devices/$deviceId/rtc/active?$mask",
+                bodyJson = buildJsonObject { put("fields", fields) }.toString()
+            )
+            Unit
+        }
+    }
+
+    suspend fun updateRtcHostCandidates(
+        deviceId: String,
+        hostCandidatesJson: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val session = getValidSession().getOrThrow()
+            val fields = buildJsonObject {
+                put("hostCandidates", fsString(hostCandidatesJson.take(32_000)))
+                put("updatedAt", fsTimestamp(isoNow()))
+            }
+            val mask = "updateMask.fieldPaths=hostCandidates&updateMask.fieldPaths=updatedAt"
+            executeAuthorized(
+                session = session,
+                method = "PATCH",
+                url = "$docsBaseUrl/users/${session.uid}/devices/$deviceId/rtc/active?$mask",
+                bodyJson = buildJsonObject { put("fields", fields) }.toString()
+            )
+            Unit
+        }
+    }
+
+    suspend fun closeRtcSignal(deviceId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val session = getValidSession().getOrThrow()
+            val resp = executeAuthorizedRaw(
+                session = session,
+                method = "DELETE",
+                url = "$docsBaseUrl/users/${session.uid}/devices/$deviceId/rtc/active"
+            )
+            if (!resp.isSuccessful && resp.code != 404) {
+                error("關閉 WebRTC 信令失敗 (HTTP ${resp.code})")
+            }
+            Unit
+        }
+    }
+
     private data class RawResponse(val code: Int, val isSuccessful: Boolean, val body: String)
 
     private suspend fun executeAuthorized(
@@ -654,6 +796,7 @@ class CamFirebaseClient(
                 recordingDurationSec = fields.intVal("recordingDurationSec", 0),
                 lastError = fields.str("lastError"),
                 lanStreamUrl = fields.str("lanStreamUrl"),
+                cameraPaused = fields.bool("cameraPaused"),
                 lastSeenAtMs = fields.tsMillis("lastSeenAt"),
                 viewerActiveUntilMs = fields.tsMillis("viewerActiveUntil")
             )
@@ -700,6 +843,21 @@ class CamFirebaseClient(
                 localPath = fields.str("localPath").ifBlank { null },
                 durationSec = fields.intVal("durationSec", 0),
                 createdAtMs = fields.tsMillis("createdAt")
+            )
+        }
+
+        internal fun parseRtcSignal(doc: JsonObject): RtcSignalSession? {
+            val fields = doc["fields"]?.jsonObject ?: return null
+            val sessionId = fields.str("sessionId")
+            if (sessionId.isBlank()) return null
+            return RtcSignalSession(
+                sessionId = sessionId,
+                state = fields.str("state").ifBlank { "closed" },
+                offerSdp = fields.str("offerSdp"),
+                answerSdp = fields.str("answerSdp"),
+                viewerCandidatesJson = fields.str("viewerCandidates").ifBlank { "[]" },
+                hostCandidatesJson = fields.str("hostCandidates").ifBlank { "[]" },
+                updatedAtMs = fields.tsMillis("updatedAt")
             )
         }
     }

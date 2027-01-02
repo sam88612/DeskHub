@@ -1,3 +1,5 @@
+import java.net.URI
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -22,6 +24,9 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
             useSupportLibrary = true
+        }
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
     }
 
@@ -68,6 +73,15 @@ android {
     }
 }
 
+val webrtcAarFile = file("libs/libwebrtc.aar")
+if (!webrtcAarFile.exists()) {
+    webrtcAarFile.parentFile.mkdirs()
+    val url = URI("https://github.com/webrtc-sdk/android/releases/download/v150.7871.10/libwebrtc.aar").toURL()
+    url.openStream().use { input ->
+        webrtcAarFile.outputStream().use { output -> input.copyTo(output) }
+    }
+}
+
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2024.10.01")
     implementation(composeBom)
@@ -82,6 +96,8 @@ dependencies {
     implementation("androidx.browser:browser:1.8.0")
     implementation("androidx.datastore:datastore-preferences:1.1.1")
     implementation("androidx.documentfile:documentfile:1.0.1")
+
+    implementation(files("libs/libwebrtc.aar"))
 
     val cameraXVersion = "1.4.0"
     listOf(

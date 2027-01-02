@@ -44,6 +44,12 @@ jobs:
             echo "DeskHub Cam 遠端監視器版本更新。" > release_notes.txt
           fi
 
+      - name: Fetch and verify WebRTC Android SDK
+        run: |
+          mkdir -p app/libs
+          curl -fsSL -o app/libs/libwebrtc.aar "https://github.com/webrtc-sdk/android/releases/download/v150.7871.10/libwebrtc.aar"
+          echo "f6cdb0a6fcbd8aa3adc0e2dbbcd2c8d9934ed7ec9d60baf7e082ee7c5298e257  app/libs/libwebrtc.aar" | sha256sum -c -
+
       - name: Run unit tests and build DeskHub Cam APK
         run: |
           chmod +x gradlew

@@ -73,8 +73,10 @@ import kotlin.coroutines.resume
 data class CameraHostRuntimeState(
     val running: Boolean = false,
     val cameraReady: Boolean = false,
+    val cameraPaused: Boolean = false,
     val viewerWatching: Boolean = false,
     val lanClientConnected: Boolean = false,
+    val rtcConnected: Boolean = false,
     val isRecording: Boolean = false,
     val recordingDurationSec: Int = 0,
     val lensFacing: String = "back",
@@ -98,6 +100,7 @@ class CameraMonitorService : LifecycleService() {
 
     private lateinit var sessionStore: CamSessionStore
     private lateinit var firebaseClient: CamFirebaseClient
+    private lateinit var rtcBridge: HostWebRtcBridge
     private lateinit var cameraExecutor: ExecutorService
     private val lanServer = LocalLanMjpegServer()
 
@@ -111,6 +114,7 @@ class CameraMonitorService : LifecycleService() {
     private var activeRecordingPath: String = ""
 
     private var syncJob: Job? = null
+    private var rtcSignalJob: Job? = null
     private val frameUploadInFlight = AtomicBoolean(false)
     private val lastCloudFrameSentAtMs = AtomicLong(0L)
     private val lastLanFrameSentAtMs = AtomicLong(0L)
@@ -128,6 +132,9 @@ class CameraMonitorService : LifecycleService() {
     private var currentTorchOn: Boolean = false
 
     @Volatile
+    private var isCameraPaused: Boolean = false
+
+    @Volatile
     private var viewerActiveUntilMs: Long = 0L
 
     @Volatile
@@ -137,6 +144,21 @@ class CameraMonitorService : LifecycleService() {
         super.onCreate()
         sessionStore = CamSessionStore(applicationContext)
         firebaseClient = CamFirebaseClient(sessionStore)
+        rtcBridge = HostWebRtcBridge(
+            context = applicationContext,
+            firebaseClient = firebaseClient,
+            scope = lifecycleScope,
+            onConnectionStateChanged = { connected, statusHint ->
+                CameraMonitorStateHolder.update { s ->
+                    s.copy(
+                        rtcConnected = connected,
+                        viewerWatching = connected || s.lanClientConnected || viewerActiveUntilMs > System.currentTimeMillis(),
+                        lastStatusMessage = statusHint
+                    )
+                }
+                updateNotification(statusHint)
+            }
+        )
         cameraExecutor = Executors.newSingleThreadExecutor()
         createNotificationChannel()
         setupOrientationListener()
@@ -271,7 +293,7 @@ class CameraMonitorService : LifecycleService() {
         val resolutionSelector = ResolutionSelector.Builder()
             .setResolutionStrategy(
                 ResolutionStrategy(
-                    Size(640, 480),
+                    Size(960, 540),
                     ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
                 )
             )
@@ -337,16 +359,24 @@ class CameraMonitorService : LifecycleService() {
 
     private fun handleAnalysisFrame(proxy: ImageProxy) {
         try {
+            if (isCameraPaused) return
+
+            // 0. True 30 FPS direct YUV_420_888 -> WebRTC hardware encoder feed (zero JPEG overhead!)
+            if (rtcBridge.wantsVideoFrame()) {
+                rtcBridge.pushCameraFrame(proxy)
+            }
+
             val now = System.currentTimeMillis()
+            val rtcLive = rtcBridge.isConnected
             val lanWatching = lanServer.hasActiveClients
             val cloudWatching = viewerActiveUntilMs > now
             val wantOneShot = forceOneShotFrame.get()
 
-            val needLanFrame = lanWatching && (now - lastLanFrameSentAtMs.get()) >= 55L
-            val needCloudFrame = (cloudWatching || wantOneShot) &&
+            val needLanFrame = !rtcLive && lanWatching && (now - lastLanFrameSentAtMs.get()) >= 55L
+            val needCloudFrame = !rtcLive && (cloudWatching || wantOneShot) &&
                 !frameUploadInFlight.get() &&
                 (wantOneShot || (now - lastCloudFrameSentAtMs.get()) >= 130L)
-            val needLocalPreview = (now - lastLocalPreviewAtMs.get()) >= 350L
+            val needLocalPreview = (now - lastLocalPreviewAtMs.get()) >= 400L
 
             if (!needLanFrame && !needCloudFrame && !needLocalPreview) {
                 return
@@ -371,16 +401,17 @@ class CameraMonitorService : LifecycleService() {
                     lastLocalPreviewAtMs.set(now)
                     CameraMonitorStateHolder.update {
                         it.copy(
-                            viewerWatching = cloudWatching || lanWatching,
+                            viewerWatching = rtcLive || cloudWatching || lanWatching,
                             lanClientConnected = lanWatching,
+                            rtcConnected = rtcLive,
                             latestLocalPreviewJpeg = lanBytes
                         )
                     }
                 }
             }
 
-            // 2. Cloud Turbo Stream (lightweight 480px, quality 48, ~12-22KB, ~5-7 FPS across 4G/5G)
-            // Skip frequent cloud uploads if ONLY a LAN viewer is connected (unless one-shot requested)
+            // 2. Cloud Turbo Stream fallback (lightweight 480px, quality 48, ~5-7 FPS across 4G/5G)
+            // Skipped when WebRTC 30 FPS or LAN MJPEG is streaming (except one-shot refresh)
             val shouldPushCloud = needCloudFrame &&
                 (!lanWatching || wantOneShot || (now - lastCloudFrameSentAtMs.get()) >= 1200L)
 
@@ -435,17 +466,40 @@ class CameraMonitorService : LifecycleService() {
 
     private fun startCloudSyncLoop() {
         syncJob?.cancel()
+        rtcSignalJob?.cancel()
+
+        val deviceId = sessionStore.getOrCreateDeviceId()
+
+        // Fast dedicated WebRTC signaling loop (~600ms when active, ~1600ms idle) for instant 4G/5G connect
+        rtcSignalJob = lifecycleScope.launch(Dispatchers.IO) {
+            while (isActive) {
+                if (!isCameraPaused && sessionStore.loadSession().isSignedIn) {
+                    runCatching { rtcBridge.pollAndHandleSignaling(deviceId) }
+                }
+                val fast = !isCameraPaused && (rtcBridge.isActive || viewerActiveUntilMs > System.currentTimeMillis())
+                delay(if (fast) 600L else 1600L)
+            }
+        }
+
         syncJob = lifecycleScope.launch(Dispatchers.IO) {
-            val deviceId = sessionStore.getOrCreateDeviceId()
             firebaseClient.upsertUserProfile()
 
             while (isActive) {
                 val now = System.currentTimeMillis()
-                val lanWatching = lanServer.hasActiveClients
-                val viewerWatching = viewerActiveUntilMs > now || lanWatching
+                val paused = isCameraPaused
+                val lanAllowed = !paused && sessionStore.isLanDirectEnabled()
+                val currentLanUrl = if (lanAllowed) {
+                    if (lanServer.streamUrl.isBlank()) lanServer.start()
+                    lanServer.refreshLanUrl()
+                } else {
+                    if (lanServer.streamUrl.isNotBlank()) lanServer.stop()
+                    ""
+                }
+                val rtcLive = !paused && rtcBridge.isConnected
+                val lanWatching = lanAllowed && lanServer.hasActiveClients
+                val viewerWatching = !paused && (rtcLive || viewerActiveUntilMs > now || lanWatching)
                 val (battPct, battTemp) = readBatteryTelemetry()
                 val currentErr = CameraMonitorStateHolder.state.value.lastError
-                val currentLanUrl = lanServer.refreshLanUrl()
 
                 firebaseClient.syncCameraDeviceState(
                     deviceId = deviceId,
@@ -460,16 +514,25 @@ class CameraMonitorService : LifecycleService() {
                     batteryTempC = battTemp,
                     recordingDurationSec = recordingDurationSec,
                     lastError = currentErr,
-                    lanStreamUrl = currentLanUrl
+                    lanStreamUrl = currentLanUrl,
+                    cameraPaused = paused
                 ).onSuccess { remoteDevice ->
                     viewerActiveUntilMs = remoteDevice.viewerActiveUntilMs
-                    val watchingNow = remoteDevice.isViewerActive(System.currentTimeMillis()) || lanServer.hasActiveClients
+                    val watchingNow = !paused && (
+                        rtcBridge.isConnected ||
+                            remoteDevice.isViewerActive(System.currentTimeMillis()) ||
+                            lanServer.hasActiveClients
+                        )
                     CameraMonitorStateHolder.update { s ->
                         s.copy(
+                            cameraPaused = paused,
                             viewerWatching = watchingNow,
-                            lanClientConnected = lanServer.hasActiveClients,
+                            lanClientConnected = !paused && lanServer.hasActiveClients,
+                            rtcConnected = !paused && rtcBridge.isConnected,
                             lastStatusMessage = when {
+                                paused -> "鏡頭已遠端關閉（隱私休眠 · 可遠端開啟）"
                                 activeRecording != null -> "錄影中 (${recordingDurationSec}s) · 遠端可控制"
+                                rtcBridge.isConnected -> "WebRTC 30 FPS · 雙向語音已連線"
                                 lanServer.hasActiveClients -> "新手機區網極速觀看中 (20 FPS)"
                                 watchingNow -> "新手機跨網路觀看中"
                                 else -> "監視器線上待命中 · 等待遠端連線"
@@ -489,24 +552,81 @@ class CameraMonitorService : LifecycleService() {
                     }
                 }
 
-                delay(if (viewerWatching) 1500L else 2500L)
+                delay(if (viewerWatching) 1500L else 2200L)
             }
         }
     }
 
     private suspend fun handleRemoteCommand(cmd: CloudRemoteCommand) {
         when (cmd.action) {
-            "TAKE_PHOTO" -> executeTakePhoto(cmd.commandId)
-            "START_RECORD" -> executeStartRecording(cmd.commandId)
+            "PAUSE_CAMERA" -> executePauseCamera(cmd.commandId)
+            "RESUME_CAMERA" -> executeResumeCamera(cmd.commandId)
+            "TAKE_PHOTO" -> if (isCameraPaused) markCommand(cmd.commandId, false, "鏡頭已休眠，請先遠端開啟鏡頭") else executeTakePhoto(cmd.commandId)
+            "START_RECORD" -> if (isCameraPaused) markCommand(cmd.commandId, false, "鏡頭已休眠，請先遠端開啟鏡頭") else executeStartRecording(cmd.commandId)
             "STOP_RECORD" -> executeStopRecording(cmd.commandId)
-            "SWITCH_CAMERA" -> executeSwitchCamera(cmd.commandId)
-            "TOGGLE_TORCH" -> executeToggleTorch(cmd.commandId)
+            "SWITCH_CAMERA" -> if (isCameraPaused) markCommand(cmd.commandId, false, "鏡頭已休眠，請先遠端開啟鏡頭") else executeSwitchCamera(cmd.commandId)
+            "TOGGLE_TORCH" -> if (isCameraPaused) markCommand(cmd.commandId, false, "鏡頭已休眠，請先遠端開啟鏡頭") else executeToggleTorch(cmd.commandId)
             "REQUEST_FRAME" -> {
-                forceOneShotFrame.set(true)
-                markCommand(cmd.commandId, true, "已更新即時影格")
+                if (isCameraPaused) {
+                    markCommand(cmd.commandId, false, "鏡頭已休眠")
+                } else {
+                    forceOneShotFrame.set(true)
+                    markCommand(cmd.commandId, true, "已更新即時影格")
+                }
             }
             else -> markCommand(cmd.commandId, false, "不支援的指令：${cmd.action}")
         }
+    }
+
+    private suspend fun executePauseCamera(remoteCommandId: String?) {
+        isCameraPaused = true
+        currentTorchOn = false
+        rtcBridge.teardown(notify = false)
+        lanServer.stop()
+        withContext(Dispatchers.Main) {
+            runCatching { activeRecording?.stop() }
+            activeRecording = null
+            runCatching { cameraProvider?.unbindAll() }
+            boundCamera = null
+            imageAnalysis = null
+            imageCapture = null
+            videoCapture = null
+        }
+        firebaseClient.closeRtcSignal(sessionStore.getOrCreateDeviceId())
+        CameraMonitorStateHolder.update {
+            it.copy(
+                cameraPaused = true,
+                cameraReady = false,
+                rtcConnected = false,
+                lanClientConnected = false,
+                viewerWatching = false,
+                isRecording = false,
+                torchOn = false,
+                latestLocalPreviewJpeg = null,
+                lastStatusMessage = "鏡頭已遠端關閉（隱私休眠 · 可遠端開啟）"
+            )
+        }
+        updateNotification("鏡頭已遠端關閉（隱私休眠中）")
+        markCommand(remoteCommandId, true, "已遠端關閉鏡頭與麥克風")
+    }
+
+    private suspend fun executeResumeCamera(remoteCommandId: String?) {
+        isCameraPaused = false
+        if (sessionStore.isLanDirectEnabled() && lanServer.streamUrl.isBlank()) {
+            lanServer.start()
+        }
+        withContext(Dispatchers.Main) {
+            runCatching { bindCameraUseCases() }
+        }
+        forceOneShotFrame.set(true)
+        CameraMonitorStateHolder.update {
+            it.copy(
+                cameraPaused = false,
+                lastStatusMessage = "已遠端重新開啟鏡頭"
+            )
+        }
+        updateNotification("監視器線上待命中 · 等待遠端連線")
+        markCommand(remoteCommandId, true, "已遠端開啟鏡頭")
     }
 
     private suspend fun executeTakePhoto(remoteCommandId: String?) {
@@ -617,7 +737,8 @@ class CameraMonitorService : LifecycleService() {
                     this@CameraMonitorService,
                     Manifest.permission.RECORD_AUDIO
                 ) == PackageManager.PERMISSION_GRANTED
-                if (hasAudio) {
+                // On Android 10+ concurrent AudioRecord works cleanly; on older OS avoid mic conflict while WebRTC voice is active
+                if (hasAudio && (!rtcBridge.isActive || Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)) {
                     pending = pending.withAudioEnabled()
                 }
 
@@ -742,13 +863,18 @@ class CameraMonitorService : LifecycleService() {
     private fun stopMonitorAndSelf() {
         lifecycleScope.launch {
             withContext(NonCancellable + Dispatchers.IO) {
+                rtcSignalJob?.cancel()
+                rtcSignalJob = null
+                rtcBridge.teardown(notify = false)
                 runCatching { activeRecording?.stop() }
                 activeRecording = null
                 lanServer.stop()
                 if (sessionStore.loadSession().isSignedIn) {
+                    val devId = sessionStore.getOrCreateDeviceId()
+                    firebaseClient.closeRtcSignal(devId)
                     val (battPct, battTemp) = readBatteryTelemetry()
                     firebaseClient.syncCameraDeviceState(
-                        deviceId = sessionStore.getOrCreateDeviceId(),
+                        deviceId = devId,
                         name = sessionStore.getDeviceName(),
                         model = "${Build.MANUFACTURER} ${Build.MODEL}".trim(),
                         online = false,
@@ -770,6 +896,8 @@ class CameraMonitorService : LifecycleService() {
 
     override fun onDestroy() {
         syncJob?.cancel()
+        rtcSignalJob?.cancel()
+        rtcBridge.teardown(notify = false)
         orientationListener?.disable()
         orientationListener = null
         lanServer.stop()

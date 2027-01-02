@@ -31,6 +31,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 enum class StreamTransportMode {
     CONNECTING,
+    WEBRTC_30FPS,
     LAN_DIRECT,
     CLOUD_TURBO
 }
@@ -45,6 +46,10 @@ data class CamUiState(
     val remoteFrameJpeg: ByteArray? = null,
     val remoteFrameSeq: Long = 0L,
     val transportMode: StreamTransportMode = StreamTransportMode.CONNECTING,
+    val rtcState: ViewerRtcState = ViewerRtcState.IDLE,
+    val speakerEnabled: Boolean = false,
+    val talkEnabled: Boolean = false,
+    val lanDirectEnabled: Boolean = true,
     val viewerRotationDegrees: Int = 0,
     val captures: List<CloudMediaCapture> = emptyList(),
     val isLoadingDevices: Boolean = false,
@@ -57,26 +62,81 @@ class CamMonitorViewModel(application: Application) : AndroidViewModel(applicati
     private val appContext = application.applicationContext
     private val sessionStore = CamSessionStore(appContext)
     private val firebaseClient = CamFirebaseClient(sessionStore)
+    private val viewerRtc = ViewerWebRtcController(appContext, firebaseClient, viewModelScope)
     private val lanHttpClient = OkHttpClient.Builder()
         .connectTimeout(1500, TimeUnit.MILLISECONDS)
         .readTimeout(4500, TimeUnit.MILLISECONDS)
         .build()
 
     val hostRuntime: StateFlow<CameraHostRuntimeState> = CameraMonitorStateHolder.state
+    val remoteVideoTrack: StateFlow<org.webrtc.VideoTrack?> = viewerRtc.remoteVideoTrack
 
     private val _uiState = MutableStateFlow(
         CamUiState(
             session = sessionStore.loadSession(),
             role = sessionStore.getPreferredRole(),
             deviceId = sessionStore.getOrCreateDeviceId(),
-            deviceName = sessionStore.getDeviceName()
+            deviceName = sessionStore.getDeviceName(),
+            lanDirectEnabled = sessionStore.isLanDirectEnabled()
         )
     )
     val uiState: StateFlow<CamUiState> = _uiState.asStateFlow()
 
     private var viewerStreamJob: Job? = null
     private var heartbeatJob: Job? = null
+    private var lastRtcDeviceId: String? = null
     private val localFrameCounter = AtomicLong(0L)
+
+    init {
+        viewModelScope.launch {
+            viewerRtc.rtcState.collect { st ->
+                _uiState.update { cur ->
+                    val nextMode = when (st) {
+                        ViewerRtcState.CONNECTED -> StreamTransportMode.WEBRTC_30FPS
+                        ViewerRtcState.CONNECTING -> if (cur.remoteFrameJpeg == null) StreamTransportMode.CONNECTING else cur.transportMode
+                        else -> if (cur.transportMode == StreamTransportMode.WEBRTC_30FPS) StreamTransportMode.CLOUD_TURBO else cur.transportMode
+                    }
+                    cur.copy(rtcState = st, transportMode = nextMode)
+                }
+            }
+        }
+        viewModelScope.launch {
+            viewerRtc.speakerEnabled.collect { enabled ->
+                _uiState.update { it.copy(speakerEnabled = enabled) }
+            }
+        }
+        viewModelScope.launch {
+            viewerRtc.talkEnabled.collect { talking ->
+                _uiState.update { it.copy(talkEnabled = talking) }
+            }
+        }
+    }
+
+    fun toggleViewerSpeaker() {
+        val enabled = viewerRtc.toggleSpeaker()
+        _uiState.update {
+            it.copy(toastMessage = if (enabled) "已開啟現場收音（聽取舊手機聲音）" else "已靜音現場收音")
+        }
+    }
+
+    fun setViewerTalkEnabled(enabled: Boolean): Boolean {
+        val ok = viewerRtc.setTalkEnabled(enabled)
+        if (ok) {
+            _uiState.update {
+                it.copy(
+                    toastMessage = if (enabled) "對講中：正在向舊手機廣播語音" else "已關閉對講麥克風"
+                )
+            }
+        }
+        return ok
+    }
+
+    fun reconnectWebRtc() {
+        val sel = _uiState.value.selectedDeviceId ?: return
+        lastRtcDeviceId = sel
+        viewerRtc.connect(sel, startTalkingImmediately = _uiState.value.talkEnabled)
+        _uiState.update { it.copy(toastMessage = "正在重新建立 WebRTC 30 FPS ＋ 語音連線...") }
+    }
 
     fun setRole(role: CamDeviceRole) {
         sessionStore.setPreferredRole(role)
@@ -92,6 +152,20 @@ class CamMonitorViewModel(application: Application) : AndroidViewModel(applicati
     fun updateDeviceName(name: String) {
         sessionStore.setDeviceName(name)
         _uiState.update { it.copy(deviceName = name.take(80)) }
+    }
+
+    fun setLanDirectEnabled(enabled: Boolean) {
+        sessionStore.setLanDirectEnabled(enabled)
+        _uiState.update {
+            it.copy(
+                lanDirectEnabled = enabled,
+                toastMessage = if (enabled) "已開啟同 Wi-Fi 區網備援直連" else "已關閉區網 HTTP，僅走加密 WebRTC / HTTPS 雲端"
+            )
+        }
+        if (_uiState.value.role == CamDeviceRole.VIEWER && _uiState.value.session.isSignedIn) {
+            stopViewerStreaming()
+            startViewerStreaming()
+        }
     }
 
     fun rotateViewerPreview() {
@@ -229,15 +303,42 @@ class CamMonitorViewModel(application: Application) : AndroidViewModel(applicati
             firebaseClient.sendRemoteCommand(targetId, action)
                 .onSuccess {
                     firebaseClient.pingViewerActive(targetId)
-                    _uiState.update {
-                        it.copy(
-                            isSendingCommand = false,
-                            toastMessage = "已送出「$label」指令"
-                        )
-                    }
-                    if (action == "TAKE_PHOTO" || action == "STOP_RECORD") {
-                        delay(1800L)
-                        loadCaptures(targetId)
+                    if (action == "PAUSE_CAMERA") {
+                        viewerRtc.disconnect(notifyRemoteClose = true)
+                        lastRtcDeviceId = null
+                        _uiState.update {
+                            it.copy(
+                                isSendingCommand = false,
+                                remoteFrameJpeg = null,
+                                talkEnabled = false,
+                                toastMessage = "已送出「遠端關閉鏡頭」（隱私休眠）"
+                            )
+                        }
+                        delay(1500L)
+                        refreshDevices()
+                    } else if (action == "RESUME_CAMERA") {
+                        lastRtcDeviceId = null
+                        _uiState.update {
+                            it.copy(
+                                isSendingCommand = false,
+                                toastMessage = "已送出「遠端開啟鏡頭」，正在喚醒畫面..."
+                            )
+                        }
+                        delay(1600L)
+                        refreshDevices()
+                        viewerRtc.connect(targetId, startTalkingImmediately = false)
+                        lastRtcDeviceId = targetId
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                isSendingCommand = false,
+                                toastMessage = "已送出「$label」指令"
+                            )
+                        }
+                        if (action == "TAKE_PHOTO" || action == "STOP_RECORD") {
+                            delay(1800L)
+                            loadCaptures(targetId)
+                        }
                     }
                 }
                 .onFailure { err ->
@@ -346,35 +447,67 @@ class CamMonitorViewModel(application: Application) : AndroidViewModel(applicati
                     continue
                 }
 
-                // 1. Try high-speed LAN MJPEG direct stream if same Wi-Fi (re-attempt every 20s if failed)
+                if (device.cameraPaused) {
+                    if (viewerRtc.rtcState.value != ViewerRtcState.IDLE) {
+                        viewerRtc.disconnect(notifyRemoteClose = false)
+                        lastRtcDeviceId = null
+                    }
+                    if (_uiState.value.remoteFrameJpeg != null) {
+                        _uiState.update { it.copy(remoteFrameJpeg = null, talkEnabled = false) }
+                    }
+                    delay(700L)
+                    continue
+                }
+
+                // 0. Auto-establish encrypted WebRTC 30 FPS + Live Audio + Two-Way Intercom across 4G/5G/Wi-Fi
+                if (device.isEffectivelyOnline() && lastRtcDeviceId != selId) {
+                    lastRtcDeviceId = selId
+                    viewerRtc.connect(selId, startTalkingImmediately = _uiState.value.talkEnabled)
+                }
+
+                // When WebRTC 30 FPS is live, pause fallback JPEG/LAN polling to save battery & mobile data!
+                if (viewerRtc.rtcState.value == ViewerRtcState.CONNECTED) {
+                    delay(450L)
+                    continue
+                }
+
+                // 1. Try high-speed LAN MJPEG direct stream if enabled & same Wi-Fi (re-attempt every 20s if failed)
                 val lanUrl = device.lanStreamUrl
-                if (lanUrl.isNotBlank() && device.isEffectivelyOnline() && (System.currentTimeMillis() - lastLanAttemptMs) > 20_000L) {
+                if (_uiState.value.lanDirectEnabled &&
+                    lanUrl.isNotBlank() &&
+                    device.isEffectivelyOnline() &&
+                    (System.currentTimeMillis() - lastLanAttemptMs) > 20_000L
+                ) {
                     lastLanAttemptMs = System.currentTimeMillis()
                     val streamedOverLan = runLanMjpegLoop(lanUrl) { jpegBytes ->
+                        if (viewerRtc.rtcState.value == ViewerRtcState.CONNECTED) return@runLanMjpegLoop
                         val nextSeq = localFrameCounter.incrementAndGet()
                         _uiState.update {
                             it.copy(
                                 remoteFrameJpeg = jpegBytes,
                                 remoteFrameSeq = nextSeq,
-                                transportMode = StreamTransportMode.LAN_DIRECT
+                                transportMode = if (it.rtcState == ViewerRtcState.CONNECTED) {
+                                    StreamTransportMode.WEBRTC_30FPS
+                                } else {
+                                    StreamTransportMode.LAN_DIRECT
+                                }
                             )
                         }
                     }
                     if (streamedOverLan) {
-                        // LAN stream ran for a while then disconnected; retry shortly
                         lastLanAttemptMs = System.currentTimeMillis() - 18_000L
                         continue
                     }
                 }
 
-                // 2. Fallback: Cloud Turbo Polling (lightweight 480px JPEG every ~140ms)
+                // 2. Fallback: Cloud Turbo Polling (lightweight 480px JPEG every ~140ms while WebRTC handshakes or if strict NAT blocks P2P)
                 _uiState.update {
-                    if (it.transportMode != StreamTransportMode.CLOUD_TURBO) {
+                    if (it.rtcState != ViewerRtcState.CONNECTED && it.transportMode != StreamTransportMode.CLOUD_TURBO) {
                         it.copy(transportMode = StreamTransportMode.CLOUD_TURBO)
                     } else it
                 }
                 firebaseClient.fetchLiveFrame(selId).onSuccess { frame ->
-                    if (frame != null && frame.seq != lastCloudSeq) {
+                    if (frame != null && frame.seq != lastCloudSeq && viewerRtc.rtcState.value != ViewerRtcState.CONNECTED) {
                         lastCloudSeq = frame.seq
                         val bytes = runCatching { Base64.decode(frame.frameBase64, Base64.DEFAULT) }.getOrNull()
                         if (bytes != null && bytes.isNotEmpty()) {
@@ -383,13 +516,17 @@ class CamMonitorViewModel(application: Application) : AndroidViewModel(applicati
                                 it.copy(
                                     remoteFrameJpeg = bytes,
                                     remoteFrameSeq = nextSeq,
-                                    transportMode = StreamTransportMode.CLOUD_TURBO
+                                    transportMode = if (it.rtcState == ViewerRtcState.CONNECTED) {
+                                        StreamTransportMode.WEBRTC_30FPS
+                                    } else {
+                                        StreamTransportMode.CLOUD_TURBO
+                                    }
                                 )
                             }
                         }
                     }
                 }
-                delay(140L)
+                delay(160L)
             }
         }
     }
@@ -409,7 +546,7 @@ class CamMonitorViewModel(application: Application) : AndroidViewModel(applicati
             call.execute().use { resp ->
                 if (!resp.isSuccessful) return false
                 val input = BufferedInputStream(resp.body?.byteStream() ?: return false, 32 * 1024)
-                while (viewerStreamJob?.isActive == true) {
+                while (viewerStreamJob?.isActive == true && viewerRtc.rtcState.value != ViewerRtcState.CONNECTED) {
                     val contentLength = readPartContentLength(input) ?: break
                     if (contentLength <= 0 || contentLength > 600_000) break
                     val buf = ByteArray(contentLength)
@@ -461,6 +598,8 @@ class CamMonitorViewModel(application: Application) : AndroidViewModel(applicati
         viewerStreamJob = null
         heartbeatJob?.cancel()
         heartbeatJob = null
+        lastRtcDeviceId = null
+        viewerRtc.disconnect(notifyRemoteClose = true)
     }
 
     override fun onCleared() {

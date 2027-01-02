@@ -112,6 +112,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val viewerIntercomPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            camViewModel.setViewerTalkEnabled(true)
+        } else {
+            android.widget.Toast.makeText(this, "需要麥克風權限才能使用即時對講功能", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableImmersiveFullscreen()
@@ -135,6 +145,7 @@ class MainActivity : ComponentActivity() {
                 val weather by viewModel.weatherState.collectAsState()
                 val camUi by camViewModel.uiState.collectAsState()
                 val camHostRuntime by camViewModel.hostRuntime.collectAsState()
+                val camRemoteVideoTrack by camViewModel.remoteVideoTrack.collectAsState()
 
                 var showSettings by remember { mutableStateOf(false) }
                 var showCameraMonitor by remember { mutableStateOf(false) }
@@ -329,6 +340,7 @@ class MainActivity : ComponentActivity() {
                     CamMonitorScreen(
                         uiState = camUi,
                         hostRuntime = camHostRuntime,
+                        remoteVideoTrack = camRemoteVideoTrack,
                         onBack = {
                             showCameraMonitor = false
                             enableImmersiveFullscreen()
@@ -357,7 +369,18 @@ class MainActivity : ComponentActivity() {
                             android.widget.Toast.makeText(this, "已複製網頁遙控台網址！", android.widget.Toast.LENGTH_SHORT).show()
                         },
                         onClearToast = { camViewModel.clearToast() },
-                        onRotateViewerPreview = { camViewModel.rotateViewerPreview() }
+                        onRotateViewerPreview = { camViewModel.rotateViewerPreview() },
+                        onToggleLanDirect = { camViewModel.setLanDirectEnabled(it) },
+                        onToggleSpeaker = { camViewModel.toggleViewerSpeaker() },
+                        onToggleTalk = {
+                            val wantTalk = !camUi.talkEnabled
+                            if (wantTalk && !hasAudioPermission()) {
+                                viewerIntercomPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            } else {
+                                camViewModel.setViewerTalkEnabled(wantTalk)
+                            }
+                        },
+                        onReconnectWebRtc = { camViewModel.reconnectWebRtc() }
                     )
                 } else {
                     DeskScreen(

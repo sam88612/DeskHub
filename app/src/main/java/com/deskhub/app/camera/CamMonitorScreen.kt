@@ -2,10 +2,15 @@ package com.deskhub.app.camera
 
 import android.graphics.BitmapFactory
 import android.util.Base64
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,6 +20,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -34,12 +40,20 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.FlashlightOff
 import androidx.compose.material.icons.rounded.FlashlightOn
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FullscreenExit
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Rotate90DegreesCw
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.VideocamOff
+import androidx.compose.material.icons.rounded.VolumeOff
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -47,6 +61,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -67,6 +83,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import org.webrtc.VideoTrack
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -75,6 +92,7 @@ import java.util.Locale
 fun CamMonitorScreen(
     uiState: CamUiState,
     hostRuntime: CameraHostRuntimeState,
+    remoteVideoTrack: VideoTrack? = null,
     onBack: () -> Unit,
     onSignInGoogle: () -> Unit,
     onSignOut: () -> Unit,
@@ -96,8 +114,14 @@ fun CamMonitorScreen(
     onOpenWebViewer: () -> Unit,
     onCopyWebViewerUrl: () -> Unit,
     onClearToast: () -> Unit,
-    onRotateViewerPreview: () -> Unit = {}
+    onRotateViewerPreview: () -> Unit = {},
+    onToggleLanDirect: (Boolean) -> Unit = {},
+    onToggleSpeaker: () -> Unit = {},
+    onToggleTalk: () -> Unit = {},
+    onReconnectWebRtc: () -> Unit = {}
 ) {
+    var isFullScreenViewer by remember { mutableStateOf(false) }
+
     DisposableEffect(uiState.role, uiState.session.isSignedIn) {
         onViewerVisibleChanged(true)
         onDispose { onViewerVisibleChanged(false) }
@@ -108,6 +132,23 @@ fun CamMonitorScreen(
             delay(3200L)
             onClearToast()
         }
+    }
+
+    val selectedDevice = uiState.devices.firstOrNull { it.deviceId == uiState.selectedDeviceId }
+    if (isFullScreenViewer && selectedDevice != null && uiState.role == CamDeviceRole.VIEWER) {
+        BackHandler { isFullScreenViewer = false }
+        FullScreenLiveMonitorOverlay(
+            device = selectedDevice,
+            uiState = uiState,
+            remoteVideoTrack = remoteVideoTrack,
+            onSendCommand = onSendRemoteCommand,
+            onToggleSpeaker = onToggleSpeaker,
+            onToggleTalk = onToggleTalk,
+            onReconnectWebRtc = onReconnectWebRtc,
+            onRotate = onRotateViewerPreview,
+            onExitFullScreen = { isFullScreenViewer = false }
+        )
+        return
     }
 
     val scroll = rememberScrollState()
@@ -260,6 +301,7 @@ fun CamMonitorScreen(
             } else {
                 RemoteViewerPanel(
                     uiState = uiState,
+                    remoteVideoTrack = remoteVideoTrack,
                     onRefreshDevices = onRefreshDevices,
                     onSelectDevice = onSelectDevice,
                     onSendCommand = onSendRemoteCommand,
@@ -267,8 +309,47 @@ fun CamMonitorScreen(
                     onDeleteCapture = onDeleteCapture,
                     onDeleteDevice = onDeleteDevice,
                     onOpenWebViewer = onOpenWebViewer,
-                    onRotateViewerPreview = onRotateViewerPreview
+                    onRotateViewerPreview = onRotateViewerPreview,
+                    onEnterFullScreen = { isFullScreenViewer = true },
+                    onToggleSpeaker = onToggleSpeaker,
+                    onToggleTalk = onToggleTalk,
+                    onReconnectWebRtc = onReconnectWebRtc
                 )
+            }
+
+            // Compact LAN Direct Security Toggle Card
+            CamCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "同 Wi-Fi 區網備援直連",
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "WebRTC 預設全程 DTLS-SRTP 端對端加密；連公共 Wi-Fi 時可關閉此開關，停用區網 HTTP 備援。",
+                            color = Color(0xFF93A1B8),
+                            fontSize = 11.sp,
+                            lineHeight = 16.sp
+                        )
+                    }
+                    Switch(
+                        checked = uiState.lanDirectEnabled,
+                        onCheckedChange = onToggleLanDirect,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = Color(0xFF0284C7),
+                            uncheckedThumbColor = Color(0xFF94A3B8),
+                            uncheckedTrackColor = Color(0xFF1E293B)
+                        )
+                    )
+                }
             }
         }
 
@@ -308,6 +389,7 @@ private fun CameraHostPanel(
             StatusBadge(
                 text = when {
                     runtime.isRecording -> "REC ${formatDuration(runtime.recordingDurationSec)}"
+                    runtime.rtcConnected -> "● 30 FPS 語音中"
                     runtime.viewerWatching -> "● 遠端觀看中"
                     runtime.running -> "● 線上待命"
                     else -> "未啟動"
@@ -519,6 +601,7 @@ private fun CameraHostPanel(
 @Composable
 private fun RemoteViewerPanel(
     uiState: CamUiState,
+    remoteVideoTrack: VideoTrack?,
     onRefreshDevices: () -> Unit,
     onSelectDevice: (String) -> Unit,
     onSendCommand: (String, String) -> Unit,
@@ -526,10 +609,16 @@ private fun RemoteViewerPanel(
     onDeleteCapture: (String) -> Unit,
     onDeleteDevice: (String) -> Unit,
     onOpenWebViewer: () -> Unit,
-    onRotateViewerPreview: () -> Unit
+    onRotateViewerPreview: () -> Unit,
+    onEnterFullScreen: () -> Unit,
+    onToggleSpeaker: () -> Unit,
+    onToggleTalk: () -> Unit,
+    onReconnectWebRtc: () -> Unit
 ) {
     val selected = uiState.devices.firstOrNull { it.deviceId == uiState.selectedDeviceId }
     val selectedOnline = selected?.isEffectivelyOnline() == true
+    val selectedPaused = selected?.cameraPaused == true
+    val canControlCamera = selectedOnline && !selectedPaused && !uiState.isSendingCommand
 
     // Device List Card
     CamCard {
@@ -591,16 +680,19 @@ private fun RemoteViewerPanel(
                         }
                         StatusBadge(
                             text = when {
+                                dev.cameraPaused && online -> "鏡頭已關"
                                 dev.isRecording -> "REC ${formatDuration(dev.recordingDurationSec)}"
                                 online -> "● 線上"
                                 else -> "離線"
                             },
                             bg = when {
+                                dev.cameraPaused && online -> Color(0x33F59E0B)
                                 dev.isRecording -> Color(0x44F43F5E)
                                 online -> Color(0x3334D399)
                                 else -> Color(0x3394A3B8)
                             },
                             fg = when {
+                                dev.cameraPaused && online -> Color(0xFFFCD34D)
                                 dev.isRecording -> Color(0xFFFDA4AF)
                                 online -> Color(0xFF34D399)
                                 else -> Color(0xFF94A3B8)
@@ -629,13 +721,24 @@ private fun RemoteViewerPanel(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                IconButton(onClick = onRotateViewerPreview) {
+                IconButton(onClick = onEnterFullScreen, enabled = selectedOnline && !selectedPaused) {
+                    Icon(
+                        Icons.Rounded.Fullscreen,
+                        contentDescription = "全螢幕監視",
+                        tint = if (selectedOnline && !selectedPaused) Color(0xFF34D399) else Color(0xFF475569)
+                    )
+                }
+                IconButton(onClick = onRotateViewerPreview, enabled = !selectedPaused) {
                     Icon(Icons.Rounded.Rotate90DegreesCw, contentDescription = "旋轉畫面", tint = Color(0xFF38BDF8))
                 }
                 IconButton(onClick = { onDeleteDevice(selected.deviceId) }) {
                     Icon(Icons.Rounded.Delete, contentDescription = "移除裝置", tint = Color(0xFFFDA4AF))
                 }
             }
+
+            val showRtcSurface = !selectedPaused &&
+                uiState.rtcState == ViewerRtcState.CONNECTED &&
+                remoteVideoTrack != null
 
             val frameBmp = remember(uiState.remoteFrameSeq) {
                 uiState.remoteFrameJpeg?.let { bytes ->
@@ -644,8 +747,10 @@ private fun RemoteViewerPanel(
                     }.getOrNull()
                 }
             }
-            val stageAspect = remember(frameBmp?.width, frameBmp?.height, uiState.viewerRotationDegrees) {
-                if (frameBmp != null && frameBmp.width > 0 && frameBmp.height > 0) {
+            val stageAspect = remember(showRtcSurface, frameBmp?.width, frameBmp?.height, uiState.viewerRotationDegrees) {
+                if (showRtcSurface) {
+                    if (uiState.viewerRotationDegrees % 180 != 0) 3f / 4f else 16f / 10f
+                } else if (frameBmp != null && frameBmp.width > 0 && frameBmp.height > 0) {
                     val rotated = uiState.viewerRotationDegrees % 180 != 0
                     val w = if (rotated) frameBmp.height.toFloat() else frameBmp.width.toFloat()
                     val h = if (rotated) frameBmp.width.toFloat() else frameBmp.height.toFloat()
@@ -658,13 +763,54 @@ private fun RemoteViewerPanel(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 250.dp)
                     .aspectRatio(stageAspect)
                     .clip(RoundedCornerShape(14.dp))
                     .background(Color(0xFF030508))
-                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(14.dp)),
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
+                    .clickable(enabled = selectedOnline && !selectedPaused) { onEnterFullScreen() },
                 contentAlignment = Alignment.Center
             ) {
-                if (frameBmp != null) {
+                if (selectedPaused && selectedOnline) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(18.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.VideocamOff,
+                            contentDescription = null,
+                            tint = Color(0xFFFCD34D),
+                            modifier = Modifier.size(38.dp)
+                        )
+                        Text(
+                            text = "遠端鏡頭已關閉（隱私休眠中）",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        )
+                        Text(
+                            text = "舊手機相機與麥克風皆已實體停用，不耗電不串流",
+                            color = Color(0xFF93A1B8),
+                            fontSize = 12.sp
+                        )
+                        Button(
+                            onClick = { onSendCommand("RESUME_CAMERA", "遠端開啟鏡頭") },
+                            enabled = !uiState.isSendingCommand,
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981))
+                        ) {
+                            Icon(Icons.Rounded.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("立即遠端開啟鏡頭", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        }
+                    }
+                } else if (showRtcSurface) {
+                    WebRtcVideoSurface(
+                        videoTrack = remoteVideoTrack,
+                        rotationDegrees = uiState.viewerRotationDegrees,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else if (frameBmp != null) {
                     Image(
                         bitmap = frameBmp,
                         contentDescription = "遠端即時畫面",
@@ -675,13 +821,13 @@ private fun RemoteViewerPanel(
                     )
                 } else {
                     Text(
-                        text = if (selectedOnline) "正在喚醒舊手機鏡頭串流（1–2 秒）..." else "此舊手機目前離線",
+                        text = if (selectedOnline) "正在建立 WebRTC 30 FPS 加密連線..." else "此舊手機目前離線",
                         color = Color(0xFF93A1B8),
                         fontSize = 13.sp
                     )
                 }
 
-                // HUD overlay
+                // Top-left HUD badges
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -690,22 +836,52 @@ private fun RemoteViewerPanel(
                 ) {
                     StatusBadge(
                         text = when {
+                            selectedPaused && selectedOnline -> "已關閉鏡頭"
                             selected.isRecording -> "● REC ${formatDuration(selected.recordingDurationSec)}"
                             selectedOnline -> "● LIVE"
                             else -> "離線"
                         },
-                        bg = Color(0xBB080A0F),
-                        fg = if (selected.isRecording) Color(0xFFFB7185) else if (selectedOnline) Color(0xFF34D399) else Color(0xFF94A3B8)
+                        bg = Color(0xCC080A0F),
+                        fg = when {
+                            selectedPaused && selectedOnline -> Color(0xFFFCD34D)
+                            selected.isRecording -> Color(0xFFFB7185)
+                            selectedOnline -> Color(0xFF34D399)
+                            else -> Color(0xFF94A3B8)
+                        }
                     )
-                    if (selectedOnline) {
+                    if (selectedOnline && !selectedPaused) {
                         StatusBadge(
                             text = when (uiState.transportMode) {
-                                StreamTransportMode.LAN_DIRECT -> "區網直連 · 極速"
-                                StreamTransportMode.CLOUD_TURBO -> "雲端跨網 · 高速"
+                                StreamTransportMode.WEBRTC_30FPS -> "WebRTC 30 FPS · 加密"
+                                StreamTransportMode.LAN_DIRECT -> "區網直連 · 20 FPS"
+                                StreamTransportMode.CLOUD_TURBO -> "雲端跨網 · 備援"
                                 StreamTransportMode.CONNECTING -> "連線中..."
                             },
-                            bg = Color(0xBB080A0F),
-                            fg = if (uiState.transportMode == StreamTransportMode.LAN_DIRECT) Color(0xFF34D399) else Color(0xFF38BDF8)
+                            bg = Color(0xCC080A0F),
+                            fg = when (uiState.transportMode) {
+                                StreamTransportMode.WEBRTC_30FPS -> Color(0xFF34D399)
+                                StreamTransportMode.LAN_DIRECT -> Color(0xFF67E8F9)
+                                else -> Color(0xFF38BDF8)
+                            }
+                        )
+                    }
+                }
+
+                // Bottom-right tap-to-fullscreen hint
+                if (selectedOnline && !selectedPaused) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(10.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xAA080A0F))
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "⛶ 點擊全螢幕",
+                            color = Color.White.copy(alpha = 0.88f),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium
                         )
                     }
                 }
@@ -713,14 +889,79 @@ private fun RemoteViewerPanel(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Remote Action Buttons
+            // Row 1: Remote Audio Playback (default OFF) + Two-Way Intercom
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = onToggleSpeaker,
+                    enabled = selectedOnline && !selectedPaused,
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (uiState.speakerEnabled) Color(0xFF059669) else Color(0xFF1E293B)
+                    )
+                ) {
+                    Icon(
+                        imageVector = if (uiState.speakerEnabled) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff,
+                        contentDescription = null,
+                        tint = if (uiState.speakerEnabled) Color.White else Color(0xFFCBD5E1),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (uiState.speakerEnabled) "現場聲音：開" else "播放現場聲音",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+                Button(
+                    onClick = onToggleTalk,
+                    enabled = selectedOnline && !selectedPaused,
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (uiState.talkEnabled) Color(0xFFE11D48) else Color(0xFF1E293B)
+                    )
+                ) {
+                    Icon(
+                        imageVector = if (uiState.talkEnabled) Icons.Rounded.Mic else Icons.Rounded.MicOff,
+                        contentDescription = null,
+                        tint = if (uiState.talkEnabled) Color.White else Color(0xFFCBD5E1),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (uiState.talkEnabled) "對講中（點結束）" else "開啟即時對講",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            if (selectedOnline && !selectedPaused && uiState.rtcState == ViewerRtcState.FALLBACK) {
+                Spacer(modifier = Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = onReconnectWebRtc,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("目前走雲端備援 · 點此重試 WebRTC 30 FPS ＋ 語音", fontSize = 11.sp)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // Row 2: Take Photo + Start/Stop Record
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Button(
                     onClick = { onSendCommand("TAKE_PHOTO", "遠端拍照") },
-                    enabled = selectedOnline && !uiState.isSendingCommand,
+                    enabled = canControlCamera,
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7))
                 ) {
@@ -736,7 +977,7 @@ private fun RemoteViewerPanel(
                             onSendCommand("START_RECORD", "開始錄影")
                         }
                     },
-                    enabled = selectedOnline && !uiState.isSendingCommand,
+                    enabled = canControlCamera || (selectedOnline && selected.isRecording && !uiState.isSendingCommand),
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = if (selected.isRecording) Color(0xFFE11D48) else Color(0xFF7F1D1D)
@@ -758,13 +999,14 @@ private fun RemoteViewerPanel(
 
             Spacer(modifier = Modifier.height(8.dp))
 
+            // Row 3: Switch Camera + Toggle Torch
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedButton(
                     onClick = { onSendCommand("SWITCH_CAMERA", "切換前後鏡頭") },
-                    enabled = selectedOnline && !uiState.isSendingCommand,
+                    enabled = canControlCamera,
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(Icons.Rounded.Cameraswitch, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -773,7 +1015,7 @@ private fun RemoteViewerPanel(
                 }
                 OutlinedButton(
                     onClick = { onSendCommand("TOGGLE_TORCH", "開關手電筒") },
-                    enabled = selectedOnline && !uiState.isSendingCommand,
+                    enabled = canControlCamera,
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(
@@ -784,6 +1026,36 @@ private fun RemoteViewerPanel(
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(if (selected.torchOn) "關手電筒" else "開手電筒", fontSize = 12.sp)
                 }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // Row 4: Remote Camera Power (Pause / Resume Privacy Sleep)
+            Button(
+                onClick = {
+                    if (selectedPaused) {
+                        onSendCommand("RESUME_CAMERA", "遠端開啟鏡頭")
+                    } else {
+                        onSendCommand("PAUSE_CAMERA", "遠端關閉鏡頭")
+                    }
+                },
+                enabled = selectedOnline && !uiState.isSendingCommand,
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (selectedPaused) Color(0xFF10B981) else Color(0xFF334155)
+                )
+            ) {
+                Icon(
+                    imageVector = if (selectedPaused) Icons.Rounded.Videocam else Icons.Rounded.VideocamOff,
+                    contentDescription = null,
+                    modifier = Modifier.size(17.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = if (selectedPaused) "遠端開啟鏡頭" else "遠端關閉鏡頭（隱私休眠）",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
         }
 
@@ -1004,4 +1276,307 @@ private fun StatusBadge(text: String, bg: Color, fg: Color) {
 private fun formatDuration(sec: Int): String {
     val s = sec.coerceAtLeast(0)
     return "%02d:%02d".format(s / 60, s % 60)
+}
+
+@Composable
+private fun FullScreenLiveMonitorOverlay(
+    device: CloudCameraDevice,
+    uiState: CamUiState,
+    remoteVideoTrack: VideoTrack?,
+    onSendCommand: (String, String) -> Unit,
+    onToggleSpeaker: () -> Unit,
+    onToggleTalk: () -> Unit,
+    onReconnectWebRtc: () -> Unit,
+    onRotate: () -> Unit,
+    onExitFullScreen: () -> Unit
+) {
+    var showHud by remember { mutableStateOf(true) }
+    val online = device.isEffectivelyOnline()
+    val paused = device.cameraPaused
+    val canControl = online && !paused && !uiState.isSendingCommand
+
+    val showRtcSurface = !paused &&
+        uiState.rtcState == ViewerRtcState.CONNECTED &&
+        remoteVideoTrack != null
+
+    val frameBmp = remember(uiState.remoteFrameSeq) {
+        uiState.remoteFrameJpeg?.let { bytes ->
+            runCatching {
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+            }.getOrNull()
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) { showHud = !showHud },
+        contentAlignment = Alignment.Center
+    ) {
+        if (paused && online) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.padding(24.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.VideocamOff,
+                    contentDescription = null,
+                    tint = Color(0xFFFCD34D),
+                    modifier = Modifier.size(48.dp)
+                )
+                Text(
+                    text = "遠端鏡頭已關閉（隱私休眠中）",
+                    color = Color.White,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Button(
+                    onClick = { onSendCommand("RESUME_CAMERA", "遠端開啟鏡頭") },
+                    enabled = !uiState.isSendingCommand,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981))
+                ) {
+                    Icon(Icons.Rounded.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("立即遠端開啟鏡頭", fontWeight = FontWeight.Bold)
+                }
+            }
+        } else if (showRtcSurface) {
+            WebRtcVideoSurface(
+                videoTrack = remoteVideoTrack,
+                rotationDegrees = uiState.viewerRotationDegrees,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else if (frameBmp != null) {
+            Image(
+                bitmap = frameBmp,
+                contentDescription = "全螢幕即時畫面",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer(rotationZ = uiState.viewerRotationDegrees.toFloat())
+            )
+        } else {
+            Text(
+                text = if (online) "正在建立 WebRTC 30 FPS 加密連線..." else "此舊手機目前離線",
+                color = Color(0xFF93A1B8),
+                fontSize = 14.sp
+            )
+        }
+
+        // Top HUD Bar
+        AnimatedVisibility(
+            visible = showHud,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xAA080A0F))
+                    .safeDrawingPadding()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    StatusBadge(
+                        text = when {
+                            paused && online -> "已關閉"
+                            device.isRecording -> "● REC ${formatDuration(device.recordingDurationSec)}"
+                            online -> "● LIVE"
+                            else -> "離線"
+                        },
+                        bg = Color(0xDD111827),
+                        fg = when {
+                            paused && online -> Color(0xFFFCD34D)
+                            device.isRecording -> Color(0xFFFB7185)
+                            online -> Color(0xFF34D399)
+                            else -> Color(0xFF94A3B8)
+                        }
+                    )
+                    if (online && !paused) {
+                        StatusBadge(
+                            text = when (uiState.transportMode) {
+                                StreamTransportMode.WEBRTC_30FPS -> "30 FPS 加密"
+                                StreamTransportMode.LAN_DIRECT -> "區網直連"
+                                StreamTransportMode.CLOUD_TURBO -> "雲端備援"
+                                StreamTransportMode.CONNECTING -> "連線中"
+                            },
+                            bg = Color(0xDD111827),
+                            fg = if (uiState.transportMode == StreamTransportMode.WEBRTC_30FPS) Color(0xFF34D399) else Color(0xFF38BDF8)
+                        )
+                    }
+                    Text(
+                        text = device.name,
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (online && !paused && uiState.rtcState == ViewerRtcState.FALLBACK) {
+                        IconButton(onClick = onReconnectWebRtc) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = "重試 WebRTC", tint = Color(0xFF38BDF8))
+                        }
+                    }
+                    IconButton(onClick = onRotate) {
+                        Icon(Icons.Rounded.Rotate90DegreesCw, contentDescription = "旋轉畫面", tint = Color.White)
+                    }
+                    IconButton(onClick = onExitFullScreen) {
+                        Icon(Icons.Rounded.FullscreenExit, contentDescription = "退出全螢幕", tint = Color.White)
+                    }
+                }
+            }
+        }
+
+        // Floating Toast
+        uiState.toastMessage?.let { msg ->
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 74.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xDD0284C7))
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+            ) {
+                Text(text = msg, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+
+        // Bottom Translucent Action Capsule (Audio, Intercom, Photo, Record, Switch, Torch, Remote Power)
+        AnimatedVisibility(
+            visible = showHud,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .safeDrawingPadding()
+                    .padding(horizontal = 12.dp, vertical = 14.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(28.dp))
+                        .background(Color(0xCC0D121C))
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(28.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FullScreenActionChip(
+                        icon = if (uiState.speakerEnabled) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff,
+                        label = if (uiState.speakerEnabled) "聲音開" else "聽聲音",
+                        tint = if (uiState.speakerEnabled) Color(0xFF34D399) else Color.White,
+                        enabled = online && !paused,
+                        onClick = onToggleSpeaker
+                    )
+                    FullScreenActionChip(
+                        icon = if (uiState.talkEnabled) Icons.Rounded.Mic else Icons.Rounded.MicOff,
+                        label = if (uiState.talkEnabled) "對講中" else "對講",
+                        tint = if (uiState.talkEnabled) Color(0xFFFB7185) else Color.White,
+                        enabled = online && !paused,
+                        onClick = onToggleTalk
+                    )
+                    FullScreenActionChip(
+                        icon = Icons.Rounded.CameraAlt,
+                        label = "拍照",
+                        tint = Color(0xFF38BDF8),
+                        enabled = canControl,
+                        onClick = { onSendCommand("TAKE_PHOTO", "遠端拍照") }
+                    )
+                    FullScreenActionChip(
+                        icon = if (device.isRecording) Icons.Rounded.Stop else Icons.Rounded.FiberManualRecord,
+                        label = if (device.isRecording) "停錄" else "錄影",
+                        tint = Color(0xFFFB7185),
+                        enabled = canControl || (online && device.isRecording && !uiState.isSendingCommand),
+                        onClick = {
+                            if (device.isRecording) {
+                                onSendCommand("STOP_RECORD", "停止錄影")
+                            } else {
+                                onSendCommand("START_RECORD", "開始錄影")
+                            }
+                        }
+                    )
+                    FullScreenActionChip(
+                        icon = Icons.Rounded.Cameraswitch,
+                        label = "鏡頭",
+                        tint = Color.White,
+                        enabled = canControl,
+                        onClick = { onSendCommand("SWITCH_CAMERA", "切換前後鏡頭") }
+                    )
+                    FullScreenActionChip(
+                        icon = if (device.torchOn) Icons.Rounded.FlashlightOn else Icons.Rounded.FlashlightOff,
+                        label = "燈",
+                        tint = if (device.torchOn) Color(0xFFFCD34D) else Color.White,
+                        enabled = canControl,
+                        onClick = { onSendCommand("TOGGLE_TORCH", "開關手電筒") }
+                    )
+                    FullScreenActionChip(
+                        icon = if (paused) Icons.Rounded.Videocam else Icons.Rounded.VideocamOff,
+                        label = if (paused) "開啟" else "關閉",
+                        tint = if (paused) Color(0xFF34D399) else Color(0xFFFCD34D),
+                        enabled = online && !uiState.isSendingCommand,
+                        onClick = {
+                            if (paused) {
+                                onSendCommand("RESUME_CAMERA", "遠端開啟鏡頭")
+                            } else {
+                                onSendCommand("PAUSE_CAMERA", "遠端關閉鏡頭")
+                            }
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FullScreenActionChip(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    tint: Color,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 7.dp, vertical = 5.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = if (enabled) tint else Color(0xFF475569),
+            modifier = Modifier.size(20.dp)
+        )
+        Text(
+            text = label,
+            color = if (enabled) Color.White else Color(0xFF475569),
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1
+        )
+    }
 }
