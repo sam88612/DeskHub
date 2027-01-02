@@ -120,6 +120,12 @@ fun SplitClockView(
             isNightRed = isNightRedActive,
             modifier = modifier
         )
+        SplitClockStyle.PIXEL_RETRO -> PixelRetroStandByClock(
+            now = now,
+            use24Hour = use24Hour,
+            isNightRed = isNightRedActive,
+            modifier = modifier
+        )
         SplitClockStyle.FLIP -> StandByFlipClock(
             hour = hour2Digit,
             minute = minStr,
@@ -237,6 +243,12 @@ fun FullScreenStandByClock(
             minute = minStr,
             nextAlarm = nextAlarm,
             palette = palette,
+            isNightRed = isNightRedActive,
+            modifier = modifier
+        )
+        FullClockStyle.PIXEL_RETRO -> PixelRetroStandByClock(
+            now = now,
+            use24Hour = use24Hour,
             isNightRed = isNightRedActive,
             modifier = modifier
         )
@@ -773,12 +785,18 @@ private fun SolarStandByClock(
 ) {
     val effective = if (isNightRed) ClockTheme.NIGHT_RED else theme
     val (bgColors, digitColor) = when (effective) {
-        ClockTheme.MINT_GREEN -> listOf(Color(0xFF7CA854), Color(0xFF5FA2A4), Color(0xFF8CB153)) to Color(0xFF8EFF8E)
-        ClockTheme.OCEAN_BLUE -> listOf(Color(0xFF234D8C), Color(0xFF3E88C7), Color(0xFF1A3A6E)) to Color(0xFF9BE2FF)
-        ClockTheme.WARM_AMBER -> listOf(Color(0xFFB34D22), Color(0xFFE08B3C), Color(0xFF8C3618)) to Color(0xFFFFE09E)
-        ClockTheme.NEON_ROSE -> listOf(Color(0xFF6B2A8E), Color(0xFFC44D8D), Color(0xFF471C6E)) to Color(0xFFFFB5E8)
-        ClockTheme.CLASSIC_WHITE -> listOf(Color(0xFF4A5568), Color(0xFF718096), Color(0xFF2D3748)) to Color(0xFFFFFFFF)
-        ClockTheme.NIGHT_RED -> listOf(Color(0xFF2B0707), Color(0xFF4A0D0D), Color(0xFF1A0404)) to Color(0xFFFF453A)
+        ClockTheme.MINT_GREEN, ClockTheme.DUO_BLUE_GREEN ->
+            listOf(Color(0xFF7CA854), Color(0xFF5FA2A4), Color(0xFF8CB153)) to Color(0xFF8EFF8E)
+        ClockTheme.OCEAN_BLUE, ClockTheme.SKY_CYAN ->
+            listOf(Color(0xFF234D8C), Color(0xFF3E88C7), Color(0xFF1A3A6E)) to Color(0xFF9BE2FF)
+        ClockTheme.WARM_AMBER, ClockTheme.SUN_YELLOW, ClockTheme.DUO_CORAL_YELLOW, ClockTheme.DUO_BLUE_ORANGE ->
+            listOf(Color(0xFFB34D22), Color(0xFFE08B3C), Color(0xFF8C3618)) to Color(0xFFFFE09E)
+        ClockTheme.CORAL_PINK, ClockTheme.NEON_ROSE, ClockTheme.DUO_PURPLE_PINK, ClockTheme.DUO_PINK_CYAN ->
+            listOf(Color(0xFF6B2A8E), Color(0xFFC44D8D), Color(0xFF471C6E)) to Color(0xFFFFB5E8)
+        ClockTheme.CLASSIC_WHITE ->
+            listOf(Color(0xFF4A5568), Color(0xFF718096), Color(0xFF2D3748)) to Color(0xFFFFFFFF)
+        ClockTheme.NIGHT_RED ->
+            listOf(Color(0xFF2B0707), Color(0xFF4A0D0D), Color(0xFF1A0404)) to Color(0xFFFF453A)
     }
 
     BoxWithConstraints(
@@ -807,8 +825,9 @@ private fun SolarStandByClock(
 }
 
 /**
- * Image 2 (pske02.jpg) & Image 6 #5: Apple StandBy Float / Bubble Clock — chunky rounded digits
- * with authentic translucent SCREEN overlap glow where adjacent digits intersect + glossy colon spheres.
+ * Image 2 (pske02.jpg), Image 6 #5, & ejz5hq.jpg: Apple StandBy Float / Bubble Clock —
+ * Fredoka-SemiBold rounded digits with true per-glyph overlap inside Hour and Minute pairs
+ * (even for narrow '1' like "13:07" / "17:14"), clean flat matte colon dots, and dual-tone SCREEN overlap glow.
  */
 @Composable
 private fun FloatBubbleStandByClock(
@@ -840,34 +859,51 @@ private fun FloatBubbleStandByClock(
             val h = size.height
             if (w <= 0f || h <= 0f) return@Canvas
 
-            // Normalized layout at refFont = 100f with Fredoka-SemiBold (pure rounded FILL, zero stroke bloat!)
+            val allChars = hChars + listOf(m1, m2)
             val refFont = 100f
-            val refGlyphW = refFont * 0.62f
-            val refGlyphH = refFont * 0.78f
-            // Gentle translucent overlap ONLY within hour pair or minute pair; clean separation across colon!
-            val refIntraStep = refGlyphW * 0.78f
-            val refColonStep = refGlyphW * 1.02f
-
-            val refCenters = if (hChars.size == 1) {
-                listOf(0f, refColonStep, refColonStep + refIntraStep)
-            } else {
-                listOf(0f, refIntraStep, refIntraStep + refColonStep, refIntraStep + refColonStep + refIntraStep)
+            val measurePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                textSize = refFont
+                typeface = bubbleTypeface
+                textAlign = Paint.Align.LEFT
             }
-            val refTotalW = refCenters.last() + refGlyphW
-            val scale = min((w * 0.86f) / refTotalW, (h * 0.78f) / refGlyphH)
+
+            // Measure ACTUAL optical width of each digit so narrow '1' still overlaps its neighbor cleanly!
+            val zeroBounds = Rect()
+            measurePaint.getTextBounds("0", 0, 1, zeroBounds)
+            val refGlyphH = zeroBounds.height().coerceAtLeast(1).toFloat()
+            val refWidths = allChars.map { ch ->
+                val b = Rect()
+                measurePaint.getTextBounds(ch, 0, ch.length, b)
+                b.width().coerceAtLeast(24).toFloat()
+            }
+
+            // Place digits using real half-widths:
+            // - Within hour pair (h0-h1) & minute pair (m1-m2): ~17% overlap so "13", "17", "15", "14" always intersect!
+            // - Across colon (hourLast -> minFirst): clean channel with flat colon dots separating Hour & Minute.
+            val refCenters = mutableListOf<Float>()
+            var cursor = refWidths[0] / 2f
+            refCenters += cursor
+            for (i in 1 until allChars.size) {
+                val isAcrossColon = (i == hChars.size)
+                val pairFactor = if (isAcrossColon) 0.56f else 0.415f
+                val extraColonGap = if (isAcrossColon) refGlyphH * 0.14f else 0f
+                cursor += (refWidths[i - 1] + refWidths[i]) * pairFactor + extraColonGap
+                refCenters += cursor
+            }
+            val refTotalW = refCenters.last() + refWidths.last() / 2f
+            val scale = min((w * 0.86f) / refTotalW, (h * 0.80f) / refGlyphH)
 
             val fontSizePx = refFont * scale
-            val glyphW = refGlyphW * scale
             val centers = refCenters.map { it * scale }
-            val totalW = centers.last() + glyphW
-            val startX = (w - totalW) / 2f + glyphW / 2f
+            val totalW = refTotalW * scale
+            val startX = (w - totalW) / 2f
 
             fun makeBubblePaint(colorInt: Int, screenBlend: Boolean): Paint =
                 Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = colorInt
                     textSize = fontSizePx
                     typeface = bubbleTypeface
-                    textAlign = Paint.Align.CENTER
+                    textAlign = Paint.Align.LEFT
                     style = Paint.Style.FILL
                     if (screenBlend) {
                         xfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
@@ -878,9 +914,9 @@ private fun FloatBubbleStandByClock(
             val pLightBase = makeBubblePaint(palette.bubbleLight.copy(alpha = 0.92f).toArgb(), screenBlend = false)
             val pLightScreen = makeBubblePaint(palette.bubbleLight.copy(alpha = 0.92f).toArgb(), screenBlend = true)
 
-            val zeroBounds = Rect()
-            pDark.getTextBounds("0", 0, 1, zeroBounds)
-            val baselineY = h / 2f - zeroBounds.exactCenterY()
+            val scaledZeroBounds = Rect()
+            pDark.getTextBounds("0", 0, 1, scaledZeroBounds)
+            val baselineY = h / 2f - scaledZeroBounds.exactCenterY()
 
             data class BubbleDigit(
                 val ch: String,
@@ -889,51 +925,47 @@ private fun FloatBubbleStandByClock(
                 val yShift: Float
             )
 
+            // Tilt directions lean paired digits subtly into each other (just like Apple 17:14 & 15:06!)
             val digits = mutableListOf<BubbleDigit>()
             if (hChars.size == 1) {
-                digits += BubbleDigit(hChars[0], pLightBase, -3.0f, 0f)
-                digits += BubbleDigit(m1, pDark, 2.2f, fontSizePx * 0.010f)
-                digits += BubbleDigit(m2, pLightScreen, -2.0f, 0f)
+                digits += BubbleDigit(hChars[0], pLightBase, -2.5f, 0f)
+                digits += BubbleDigit(m1, pDark, 2.2f, fontSizePx * 0.008f)
+                digits += BubbleDigit(m2, pLightScreen, -2.2f, 0f)
             } else {
-                digits += BubbleDigit(hChars[0], pDark, -3.0f, 0f)
-                digits += BubbleDigit(hChars[1], pLightScreen, 2.0f, fontSizePx * 0.008f)
-                digits += BubbleDigit(m1, pDark, -2.0f, fontSizePx * 0.010f)
-                digits += BubbleDigit(m2, pLightScreen, 2.2f, 0f)
+                digits += BubbleDigit(hChars[0], pDark, 2.0f, 0f)
+                digits += BubbleDigit(hChars[1], pLightScreen, -2.0f, fontSizePx * 0.006f)
+                digits += BubbleDigit(m1, pDark, 2.0f, fontSizePx * 0.008f)
+                digits += BubbleDigit(m2, pLightScreen, -2.0f, 0f)
             }
 
             drawIntoCanvas { canvas ->
                 val nc = canvas.nativeCanvas
                 val masterLayer = nc.saveLayer(0f, 0f, w, h, null)
+                val b = Rect()
                 digits.forEachIndexed { idx, d ->
+                    pDark.getTextBounds(d.ch, 0, d.ch.length, b)
                     val cx = startX + centers[idx]
+                    val drawX = cx - b.exactCenterX()
                     val cy = baselineY + d.yShift
                     nc.save()
                     nc.rotate(d.tilt, cx, h / 2f)
-                    nc.drawText(d.ch, cx, cy, d.paint)
+                    nc.drawText(d.ch, drawX, cy, d.paint)
                     nc.restore()
                 }
                 nc.restoreToCount(masterLayer)
             }
 
-            // Sleek, proportionate soft translucent colon spheres (matching iPhone StandBy 9:43 & 15:06!)
-            val hourLastX = startX + centers[hChars.size - 1]
-            val minFirstX = startX + centers[hChars.size]
-            val colonX = (hourLastX + minFirstX) / 2f
-            val sphereR = fontSizePx * 0.088f
-            val dotOffsetY = fontSizePx * 0.165f
-            val sphereColors = if (isNightRed) {
-                listOf(Color(0xC8FF8A80), Color(0xA8C62828))
-            } else {
-                listOf(Color(0xD2DDE3EA), Color(0xB4A9B3BE))
-            }
+            // Clean FLAT matte light-gray colon circles (no 3D ball shading, matching iPhone "17:14" & "15:06"!)
+            val hourRightEdge = startX + centers[hChars.size - 1] + (refWidths[hChars.size - 1] * scale) / 2f
+            val minLeftEdge = startX + centers[hChars.size] - (refWidths[hChars.size] * scale) / 2f
+            val colonX = (hourRightEdge + minLeftEdge) / 2f
+            val dotR = fontSizePx * 0.084f
+            val dotOffsetY = fontSizePx * 0.160f
+            val dotColor = if (isNightRed) Color(0xBDFF6B63) else Color(0xD6C8CCD4)
             listOf(h / 2f - dotOffsetY, h / 2f + dotOffsetY).forEach { dotY ->
                 drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = sphereColors,
-                        center = Offset(colonX - sphereR * 0.24f, dotY - sphereR * 0.24f),
-                        radius = sphereR * 1.45f
-                    ),
-                    radius = sphereR,
+                    color = dotColor,
+                    radius = dotR,
                     center = Offset(colonX, dotY)
                 )
             }
@@ -948,6 +980,169 @@ private fun FloatBubbleStandByClock(
                     .padding(end = 22.dp, bottom = 10.dp)
             )
         }
+    }
+}
+
+/**
+ * Retro 8-Bit Pixel Clock (exact match to user's gnhd07.jpg):
+ * - Top pastel pink bar with crisp black pixel date "YYYY.MM.DD"
+ * - Giant crisp white pixel time "HH:MM" on pure black
+ * - Bottom pastel butter-yellow bar with crisp black pixel weekday "TUESDAY"
+ */
+@Composable
+private fun PixelRetroStandByClock(
+    now: LocalDateTime,
+    use24Hour: Boolean,
+    isNightRed: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val dateText = remember(now.toLocalDate()) {
+        "%04d.%02d.%02d".format(now.year, now.monthValue, now.dayOfMonth)
+    }
+    val hourVal = if (use24Hour) now.hour else (now.hour % 12).let { if (it == 0) 12 else it }
+    val timeText = "%02d:%02d".format(hourVal, now.minute)
+    val weekdayText = remember(now.toLocalDate()) {
+        now.dayOfWeek.name // MONDAY .. SUNDAY
+    }
+
+    val topBarColor = if (isNightRed) Color(0xFF5A1616) else Color(0xFFFF9EC7)
+    val bottomBarColor = if (isNightRed) Color(0xFF471212) else Color(0xFFFFE270)
+    val barTextColor = if (isNightRed) Color(0xFFFF6B63) else Color(0xFF0A0A0A)
+    val timeColor = if (isNightRed) Color(0xFFFF453A) else Color.White
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            if (w <= 0f || h <= 0f) return@Canvas
+
+            val contentW = min(w * 0.94f, h * 1.48f)
+            val contentH = min(h * 0.92f, contentW * 0.96f)
+            val leftX = (w - contentW) / 2f
+            val topY = (h - contentH) / 2f
+
+            val barH = contentH * 0.21f
+            val gapH = contentH * 0.09f
+            val midH = contentH - barH * 2f - gapH * 2f
+
+            // 1. Top pink date bar
+            drawRect(
+                color = topBarColor,
+                topLeft = Offset(leftX, topY),
+                size = androidx.compose.ui.geometry.Size(contentW, barH)
+            )
+            drawPixelBitmapText(
+                text = dateText,
+                left = leftX + contentW * 0.08f,
+                top = topY + barH * 0.18f,
+                boxW = contentW * 0.84f,
+                boxH = barH * 0.64f,
+                color = barTextColor
+            )
+
+            // 2. Center giant crisp white pixel HH:MM
+            val midTop = topY + barH + gapH
+            drawPixelBitmapText(
+                text = timeText,
+                left = leftX,
+                top = midTop,
+                boxW = contentW,
+                boxH = midH,
+                color = timeColor,
+                charGapCols = 1.2f
+            )
+
+            // 3. Bottom yellow weekday bar
+            val botTop = midTop + midH + gapH
+            drawRect(
+                color = bottomBarColor,
+                topLeft = Offset(leftX, botTop),
+                size = androidx.compose.ui.geometry.Size(contentW, barH)
+            )
+            drawPixelBitmapText(
+                text = weekdayText,
+                left = leftX + contentW * 0.08f,
+                top = botTop + barH * 0.18f,
+                boxW = contentW * 0.84f,
+                boxH = barH * 0.64f,
+                color = barTextColor
+            )
+        }
+    }
+}
+
+private val PIXEL_FONT_5X7: Map<Char, List<String>> = mapOf(
+    '0' to listOf("01110", "10001", "10011", "10101", "11001", "10001", "01110"),
+    '1' to listOf("00100", "01100", "00100", "00100", "00100", "00100", "01110"),
+    '2' to listOf("01110", "10001", "00001", "00110", "01000", "10000", "11111"),
+    '3' to listOf("11110", "00001", "00001", "01110", "00001", "00001", "11110"),
+    '4' to listOf("10001", "10001", "10001", "11111", "00001", "00001", "00001"),
+    '5' to listOf("11111", "10000", "11110", "00001", "00001", "10001", "01110"),
+    '6' to listOf("01110", "10000", "11110", "10001", "10001", "10001", "01110"),
+    '7' to listOf("11111", "00001", "00010", "00100", "01000", "01000", "01000"),
+    '8' to listOf("01110", "10001", "10001", "01110", "10001", "10001", "01110"),
+    '9' to listOf("01110", "10001", "10001", "01111", "00001", "00001", "01110"),
+    ':' to listOf("00", "11", "11", "00", "11", "11", "00"),
+    '.' to listOf("00", "00", "00", "00", "00", "11", "11"),
+    'A' to listOf("01110", "10001", "10001", "11111", "10001", "10001", "10001"),
+    'D' to listOf("11110", "10001", "10001", "10001", "10001", "10001", "11110"),
+    'E' to listOf("11111", "10000", "10000", "11110", "10000", "10000", "11111"),
+    'F' to listOf("11111", "10000", "10000", "11110", "10000", "10000", "10000"),
+    'H' to listOf("10001", "10001", "10001", "11111", "10001", "10001", "10001"),
+    'I' to listOf("111", "010", "010", "010", "010", "010", "111"),
+    'M' to listOf("10001", "11011", "10101", "10001", "10001", "10001", "10001"),
+    'N' to listOf("10001", "11001", "10101", "10011", "10001", "10001", "10001"),
+    'O' to listOf("01110", "10001", "10001", "10001", "10001", "10001", "01110"),
+    'R' to listOf("11110", "10001", "10001", "11110", "10100", "10010", "10001"),
+    'S' to listOf("01111", "10000", "10000", "01110", "00001", "00001", "11110"),
+    'T' to listOf("11111", "00100", "00100", "00100", "00100", "00100", "00100"),
+    'U' to listOf("10001", "10001", "10001", "10001", "10001", "10001", "01110"),
+    'W' to listOf("10001", "10001", "10001", "10001", "10101", "11011", "10001"),
+    'Y' to listOf("10001", "10001", "01010", "00100", "00100", "00100", "00100")
+)
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPixelBitmapText(
+    text: String,
+    left: Float,
+    top: Float,
+    boxW: Float,
+    boxH: Float,
+    color: Color,
+    charGapCols: Float = 1.0f
+) {
+    val glyphs = text.uppercase(Locale.US).mapNotNull { PIXEL_FONT_5X7[it] }
+    if (glyphs.isEmpty()) return
+
+    val totalCols = glyphs.sumOf { it[0].length }.toFloat() + charGapCols * (glyphs.size - 1)
+    val totalRows = 7f
+    val cellSize = min(boxW / totalCols, boxH / totalRows)
+    val drawW = totalCols * cellSize
+    val drawH = totalRows * cellSize
+    var curX = left + (boxW - drawW) / 2f
+    val startY = top + (boxH - drawH) / 2f
+
+    glyphs.forEach { rows ->
+        val cols = rows[0].length
+        for (r in rows.indices) {
+            val rowStr = rows[r]
+            for (c in 0 until cols) {
+                if (rowStr[c] == '1') {
+                    drawRect(
+                        color = color,
+                        topLeft = Offset(curX + c * cellSize, startY + r * cellSize),
+                        // Tiny 0.5px overlap prevents subpixel seams on high-DPI OLED displays
+                        size = androidx.compose.ui.geometry.Size(cellSize + 0.5f, cellSize + 0.5f)
+                    )
+                }
+            }
+        }
+        curX += (cols + charGapCols) * cellSize
     }
 }
 

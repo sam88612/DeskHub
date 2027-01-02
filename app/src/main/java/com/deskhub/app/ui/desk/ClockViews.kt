@@ -84,6 +84,23 @@ internal data class StandByPalette(
     val cardBottom: Color
 )
 
+internal fun themeSwatchPair(theme: ClockTheme): Pair<Color, Color?> = when (theme) {
+    ClockTheme.OCEAN_BLUE -> Color(0xFF5FA8FA) to null
+    ClockTheme.MINT_GREEN -> Color(0xFF6FE38B) to null
+    ClockTheme.WARM_AMBER -> Color(0xFFFF9F43) to null
+    ClockTheme.CORAL_PINK -> Color(0xFFFF7A6E) to null
+    ClockTheme.SUN_YELLOW -> Color(0xFFFFDC55) to null
+    ClockTheme.SKY_CYAN -> Color(0xFF39D5E6) to null
+    ClockTheme.NEON_ROSE -> Color(0xFFE066C8) to null
+    ClockTheme.DUO_BLUE_GREEN -> Color(0xFF4DA6FF) to Color(0xFF6EE787)
+    ClockTheme.DUO_BLUE_ORANGE -> Color(0xFF1E78D8) to Color(0xFFFF9F43)
+    ClockTheme.DUO_PURPLE_PINK -> Color(0xFF8B73FF) to Color(0xFFF266B9)
+    ClockTheme.DUO_CORAL_YELLOW -> Color(0xFFFF7B6B) to Color(0xFFFFDB52)
+    ClockTheme.DUO_PINK_CYAN -> Color(0xFFFF6B9D) to Color(0xFF38E4EC)
+    ClockTheme.CLASSIC_WHITE -> Color(0xFFF4F6FA) to null
+    ClockTheme.NIGHT_RED -> Color(0xFFFF453A) to null
+}
+
 internal fun paletteFor(theme: ClockTheme, forceNightRed: Boolean): StandByPalette {
     val effective = if (forceNightRed) ClockTheme.NIGHT_RED else theme
     return when (effective) {
@@ -100,8 +117,8 @@ internal fun paletteFor(theme: ClockTheme, forceNightRed: Boolean): StandByPalet
         ClockTheme.MINT_GREEN -> StandByPalette(
             gradientTop = Color(0xFFFFFFFF),
             gradientBottom = Color(0xFFA7F3D0),
-            bubbleLight = Color(0xFF87E59D),
-            bubbleDark = Color(0xFF2F7850),
+            bubbleLight = Color(0xFF7BE89A),
+            bubbleDark = Color(0xFF2D7A52),
             accent = Color(0xFFFF9500),
             secondaryText = Color(0xCCB9F6CA),
             cardTop = Color(0xFF122119),
@@ -110,12 +127,42 @@ internal fun paletteFor(theme: ClockTheme, forceNightRed: Boolean): StandByPalet
         ClockTheme.WARM_AMBER -> StandByPalette(
             gradientTop = Color(0xFFFFF0D4),
             gradientBottom = Color(0xFFFF9F45),
-            bubbleLight = Color(0xFFFFB76B),
+            bubbleLight = Color(0xFFFFAE52),
             bubbleDark = Color(0xFFB8541A),
             accent = Color(0xFFFF9F0A),
             secondaryText = Color(0xCCFFD29D),
             cardTop = Color(0xFF211A14),
             cardBottom = Color(0xFF14100C)
+        )
+        ClockTheme.CORAL_PINK -> StandByPalette(
+            gradientTop = Color(0xFFFFE4E0),
+            gradientBottom = Color(0xFFFF7A6E),
+            bubbleLight = Color(0xFFFF8378),
+            bubbleDark = Color(0xFFB53B3B),
+            accent = Color(0xFFFF5E4D),
+            secondaryText = Color(0xCCFFC1BA),
+            cardTop = Color(0xFF241414),
+            cardBottom = Color(0xFF160B0B)
+        )
+        ClockTheme.SUN_YELLOW -> StandByPalette(
+            gradientTop = Color(0xFFFFFBE0),
+            gradientBottom = Color(0xFFFFD84D),
+            bubbleLight = Color(0xFFFFDE59),
+            bubbleDark = Color(0xFFB88914),
+            accent = Color(0xFFFFCC00),
+            secondaryText = Color(0xCCFFF0A6),
+            cardTop = Color(0xFF221E10),
+            cardBottom = Color(0xFF141108)
+        )
+        ClockTheme.SKY_CYAN -> StandByPalette(
+            gradientTop = Color(0xFFE0FCFF),
+            gradientBottom = Color(0xFF39D5E6),
+            bubbleLight = Color(0xFF42DCF0),
+            bubbleDark = Color(0xFF14778A),
+            accent = Color(0xFF38E4EC),
+            secondaryText = Color(0xCCB2F5FC),
+            cardTop = Color(0xFF102226),
+            cardBottom = Color(0xFF091417)
         )
         ClockTheme.NEON_ROSE -> StandByPalette(
             gradientTop = Color(0xFFFFD6EC),
@@ -126,6 +173,56 @@ internal fun paletteFor(theme: ClockTheme, forceNightRed: Boolean): StandByPalet
             secondaryText = Color(0xCCECB8FF),
             cardTop = Color(0xFF211528),
             cardBottom = Color(0xFF140D19)
+        )
+        ClockTheme.DUO_BLUE_GREEN -> StandByPalette(
+            gradientTop = Color(0xFF7CF0A0),
+            gradientBottom = Color(0xFF4DA6FF),
+            bubbleLight = Color(0xFF6FE892),
+            bubbleDark = Color(0xFF3B8EF5),
+            accent = Color(0xFF6FE892),
+            secondaryText = Color(0xCCB3E5FC),
+            cardTop = Color(0xFF10222B),
+            cardBottom = Color(0xFF09141A)
+        )
+        ClockTheme.DUO_BLUE_ORANGE -> StandByPalette(
+            gradientTop = Color(0xFFFFB76B),
+            gradientBottom = Color(0xFF247CE0),
+            bubbleLight = Color(0xFFFF9E44),
+            bubbleDark = Color(0xFF1C6DD0),
+            accent = Color(0xFFFF9E44),
+            secondaryText = Color(0xCCFFD2A1),
+            cardTop = Color(0xFF131D2B),
+            cardBottom = Color(0xFF0B111A)
+        )
+        ClockTheme.DUO_PURPLE_PINK -> StandByPalette(
+            gradientTop = Color(0xFFFF88CA),
+            gradientBottom = Color(0xFF8B73FF),
+            bubbleLight = Color(0xFFF268BA),
+            bubbleDark = Color(0xFF866CFF),
+            accent = Color(0xFFF268BA),
+            secondaryText = Color(0xCCE8C2FF),
+            cardTop = Color(0xFF1E1429),
+            cardBottom = Color(0xFF120B1A)
+        )
+        ClockTheme.DUO_CORAL_YELLOW -> StandByPalette(
+            gradientTop = Color(0xFFFFE066),
+            gradientBottom = Color(0xFFFF7A6B),
+            bubbleLight = Color(0xFFFFD84D),
+            bubbleDark = Color(0xFFFF7061),
+            accent = Color(0xFFFFD84D),
+            secondaryText = Color(0xCCFFE5A3),
+            cardTop = Color(0xFF241812),
+            cardBottom = Color(0xFF160E0A)
+        )
+        ClockTheme.DUO_PINK_CYAN -> StandByPalette(
+            gradientTop = Color(0xFF5EEEF7),
+            gradientBottom = Color(0xFFFF6B9D),
+            bubbleLight = Color(0xFF3EE5EE),
+            bubbleDark = Color(0xFFF55C96),
+            accent = Color(0xFF3EE5EE),
+            secondaryText = Color(0xCCFFC2DC),
+            cardTop = Color(0xFF1D1524),
+            cardBottom = Color(0xFF110C17)
         )
         ClockTheme.CLASSIC_WHITE -> StandByPalette(
             gradientTop = Color(0xFFFFFFFF),

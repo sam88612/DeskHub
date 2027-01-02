@@ -174,18 +174,24 @@ class DeskHubViewModel(application: Application) : AndroidViewModel(application)
                 val light = lightReading.value
                 val battery = batteryState.value
 
-                // 1. Evaluate Dark Room Sleep Policy
-                if (light.hasSensor) {
-                    _darkRoomState.value = darkPolicy.evaluate(
-                        enabled = s.darkRoomSleepEnabled,
-                        lux = light.lux,
-                        darkThresholdLux = s.darkLuxThreshold,
-                        wakeThresholdLux = s.wakeLuxThreshold,
-                        darkDelaySeconds = s.darkDelaySeconds,
-                        wakeOnLightReturn = s.wakeOnLightReturn,
-                        nowMs = now
-                    )
-                }
+                // 1. Evaluate Dark Room + Scheduled Auto-Off / Auto-On Sleep Policy
+                val localNow = java.time.LocalTime.now()
+                _darkRoomState.value = darkPolicy.evaluate(
+                    enabled = s.darkRoomSleepEnabled && light.hasSensor,
+                    lux = if (light.hasSensor) light.lux else -1f,
+                    darkThresholdLux = s.darkLuxThreshold,
+                    wakeThresholdLux = s.wakeLuxThreshold,
+                    darkDelaySeconds = s.darkDelaySeconds,
+                    wakeOnLightReturn = s.wakeOnLightReturn,
+                    nowMs = now,
+                    scheduleEnabled = s.scheduleSleepEnabled,
+                    nowHour = localNow.hour,
+                    nowMinute = localNow.minute,
+                    sleepHour = s.scheduleSleepHour,
+                    sleepMinute = s.scheduleSleepMinute,
+                    wakeHour = s.scheduleWakeHour,
+                    wakeMinute = s.scheduleWakeMinute
+                )
 
                 // 2. Evaluate Battery & Thermal Guard
                 val overheating = battery.temperatureCelsius >= s.maxSafeTempCelsius &&
@@ -766,6 +772,10 @@ class DeskHubViewModel(application: Application) : AndroidViewModel(application)
         val idx = all.indexOf(settings.value.clockTheme).coerceAtLeast(0)
         val next = all[(idx + 1) % all.size]
         updateSettings { it.copy(clockTheme = next) }
+    }
+
+    fun selectClockTheme(theme: ClockTheme) {
+        updateSettings { it.copy(clockTheme = theme) }
     }
 
     fun cycleDisplayPage(step: Int) {

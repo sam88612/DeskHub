@@ -9,7 +9,7 @@ enum class DisplayMode {
 }
 
 /**
- * Full-screen StandBy faces: the 5 iconic Apple StandBy clocks + Photo Frame.
+ * Full-screen StandBy faces: the 5 iconic Apple StandBy clocks + Retro Pixel + Photo Frame.
  */
 enum class FullClockStyle(val label: String) {
     ANALOG_WIDE("指針"),
@@ -17,6 +17,7 @@ enum class FullClockStyle(val label: String) {
     WORLD_MAP("世界"),
     SOLAR("太陽"),
     FLOAT_BUBBLE("浮動"),
+    PIXEL_RETRO("像素"),
     PHOTO_FRAME("相簿")
 }
 
@@ -28,6 +29,7 @@ enum class SplitClockStyle(val label: String) {
     SQUARE_ANALOG("方形指針"),
     ROUND_ANALOG("圓形指針"),
     DIGITAL_TALL("數位大字"),
+    PIXEL_RETRO("像素復古"),
     FLIP("質感翻頁")
 }
 
@@ -47,7 +49,15 @@ enum class ClockTheme(val label: String) {
     OCEAN_BLUE("冰川藍"),
     MINT_GREEN("薄荷綠"),
     WARM_AMBER("暖陽橘"),
-    NEON_ROSE("霓虹紫"),
+    CORAL_PINK("珊瑚粉"),
+    SUN_YELLOW("暖陽黃"),
+    SKY_CYAN("天空青"),
+    NEON_ROSE("粉紫霓虹"),
+    DUO_BLUE_GREEN("藍綠雙色"),
+    DUO_BLUE_ORANGE("藍橘雙色"),
+    DUO_PURPLE_PINK("紫粉雙色"),
+    DUO_CORAL_YELLOW("橘黃雙色"),
+    DUO_PINK_CYAN("粉青雙色"),
     CLASSIC_WHITE("經典白"),
     NIGHT_RED("護眼紅")
 }
@@ -103,7 +113,7 @@ enum class SmartPlugPreset {
 
 @Serializable
 data class DeskHubSettings(
-    // Display & StandBy Architecture (3 pages: SPLIT clock+info, PHOTO_FRAME, CLOCK full-screen)
+    // Display & StandBy Architecture (2 pages: SPLIT clock+info, CLOCK full-screen incl. optional Photo Frame)
     val displayMode: DisplayMode = DisplayMode.SPLIT,
     val splitClockStyle: SplitClockStyle = SplitClockStyle.FLOAT_BUBBLE,
     val splitInfoWidget: SplitInfoWidget = SplitInfoWidget.WEATHER,
@@ -140,6 +150,13 @@ data class DeskHubSettings(
     val darkDelaySeconds: Int = 10,
     val sleepMode: DarkSleepMode = DarkSleepMode.OLED_BLACKOUT,
     val wakeOnLightReturn: Boolean = true,
+
+    // Scheduled Auto-Off & Auto-On Timer (e.g., sleep at 23:00, wake automatically at 07:00)
+    val scheduleSleepEnabled: Boolean = false,
+    val scheduleSleepHour: Int = 23,
+    val scheduleSleepMinute: Int = 0,
+    val scheduleWakeHour: Int = 7,
+    val scheduleWakeMinute: Int = 0,
 
     // Photos (Local + Google Photos Picker API)
     val photoSource: PhotoSource = PhotoSource.ALL,

@@ -307,6 +307,7 @@ class MainActivity : ComponentActivity() {
                         onSwapSplitSides = { viewModel.swapSplitSides() },
                         onCycleFullClock = { step -> viewModel.cycleFullClockStyle(step) },
                         onCycleClockTheme = { viewModel.cycleClockTheme() },
+                        onSelectClockTheme = { theme -> viewModel.selectClockTheme(theme) },
                         onRefreshWeather = { viewModel.refreshWeather() },
                         onToggleSmartHomeTile = { tile -> viewModel.toggleSmartHomeTile(tile) },
                         onOpenGemini = {

@@ -6,12 +6,14 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,9 +29,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Schedule
@@ -95,6 +99,7 @@ fun DeskScreen(
     onSwapSplitSides: () -> Unit,
     onCycleFullClock: (Int) -> Unit,
     onCycleClockTheme: () -> Unit,
+    onSelectClockTheme: (ClockTheme) -> Unit,
     onRefreshWeather: () -> Unit,
     onToggleSmartHomeTile: (SmartHomeTile) -> Unit,
     onOpenGemini: () -> Unit,
@@ -205,7 +210,7 @@ fun DeskScreen(
                             slideshowIntervalSec = settings.slideshowIntervalSec,
                             photoOverlayClock = settings.photoOverlayClock,
                             onCycleStyle = onCycleFullClock,
-                            onCycleTheme = onCycleClockTheme,
+                            onSelectTheme = onSelectClockTheme,
                             onDone = { clockEditMode = false }
                         )
                     } else {
@@ -275,7 +280,7 @@ fun DeskScreen(
                             onCycleClock = onCycleSplitClock,
                             onCycleInfo = onCycleSplitInfo,
                             onSwapSides = onSwapSplitSides,
-                            onCycleTheme = onCycleClockTheme,
+                            onSelectTheme = onSelectClockTheme,
                             onDone = { clockEditMode = false }
                         )
                     } else {
@@ -508,6 +513,107 @@ fun DeskScreen(
  * - Right-side vertical page indicator
  */
 @Composable
+internal fun ThemeSwatchCircle(
+    theme: ClockTheme,
+    sizeDp: Int = 26,
+    modifier: Modifier = Modifier
+) {
+    val (leftColor, rightColor) = themeSwatchPair(theme)
+    Canvas(modifier = modifier.size(sizeDp.dp)) {
+        if (rightColor == null) {
+            drawCircle(color = leftColor)
+        } else {
+            drawArc(
+                color = leftColor,
+                startAngle = 90f,
+                sweepAngle = 180f,
+                useCenter = true
+            )
+            drawArc(
+                color = rightColor,
+                startAngle = -90f,
+                sweepAngle = 180f,
+                useCenter = true
+            )
+        }
+    }
+}
+
+/**
+ * Apple StandBy bottom "顏色" (Colors) drawer matching ejz5hq.jpg:
+ * Displays all single-tone and dual-tone split circular swatches with active blue selection ring.
+ */
+@Composable
+private fun StandByColorPickerBar(
+    selectedTheme: ClockTheme,
+    onSelectTheme: (ClockTheme) -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .background(Color(0xF0262629))
+            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(22.dp))
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = "顏色 · ${selectedTheme.label}",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White,
+                modifier = Modifier.align(Alignment.Center)
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF48484A))
+                    .clickable(onClick = onClose),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "關閉顏色選擇",
+                    tint = Color.White,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ClockTheme.entries.forEach { t ->
+                val active = t == selectedTheme
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .then(
+                            if (active) Modifier.border(2.5.dp, Color(0xFF0A84FF), CircleShape)
+                            else Modifier
+                        )
+                        .clickable { onSelectTheme(t) }
+                        .padding(4.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    ThemeSwatchCircle(theme = t, sizeDp = 30)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun StandByClockCustomizerView(
     style: FullClockStyle,
     enabledStyles: List<FullClockStyle>,
@@ -519,17 +625,10 @@ private fun StandByClockCustomizerView(
     slideshowIntervalSec: Int,
     photoOverlayClock: Boolean,
     onCycleStyle: (Int) -> Unit,
-    onCycleTheme: () -> Unit,
+    onSelectTheme: (ClockTheme) -> Unit,
     onDone: () -> Unit
 ) {
-    val swatchColor = when (theme) {
-        ClockTheme.OCEAN_BLUE -> Color(0xFF6CA8FA)
-        ClockTheme.MINT_GREEN -> Color(0xFF87E59D)
-        ClockTheme.WARM_AMBER -> Color(0xFFFF9F0A)
-        ClockTheme.NEON_ROSE -> Color(0xFFFF7EB6)
-        ClockTheme.CLASSIC_WHITE -> Color(0xFFFFFFFF)
-        ClockTheme.NIGHT_RED -> Color(0xFFFF453A)
-    }
+    var showColorBar by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -539,7 +638,7 @@ private fun StandByClockCustomizerView(
             .padding(horizontal = 18.dp, vertical = 12.dp)
             .verticalSwipeStepper(onStep = onCycleStyle)
     ) {
-        // Top-right "完成" pill button (like Image 2 & Image 6)
+        // Top-right "完成" pill button
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -580,29 +679,24 @@ private fun StandByClockCustomizerView(
                     photoOverlayClock = photoOverlayClock
                 )
 
-                // Bottom-right Color Swatch Circle button (like Image 2 & Image 6)
+                // Bottom-right Color Swatch Circle button (opens iPhone bottom Colors bar!)
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(14.dp)
-                        .size(34.dp)
+                        .size(36.dp)
                         .clip(CircleShape)
                         .background(Color(0xCC636366))
-                        .clickable(onClick = onCycleTheme),
+                        .clickable { showColorBar = !showColorBar },
                     contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(20.dp)
-                            .clip(CircleShape)
-                            .background(swatchColor)
-                    )
+                    ThemeSwatchCircle(theme = theme, sizeDp = 22)
                 }
             }
 
             Spacer(modifier = Modifier.height(10.dp))
             Text(
-                text = "${style.label}  ·  ${theme.label}（上下滑切換樣式 · 點圓圈換色）",
+                text = "${style.label}  ·  ${theme.label}（上下滑切換樣式 · 點圓圈選顏色）",
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
                 color = Color(0xCCFFFFFF)
@@ -627,12 +721,28 @@ private fun StandByClockCustomizerView(
                 )
             }
         }
+
+        // iPhone-style bottom "顏色" swatch sheet
+        AnimatedVisibility(
+            visible = showColorBar,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 4.dp)
+        ) {
+            StandByColorPickerBar(
+                selectedTheme = theme,
+                onSelectTheme = onSelectTheme,
+                onClose = { showColorBar = false }
+            )
+        }
     }
 }
 
 /**
  * Apple StandBy Long-Press Live Customizer for Split Mode:
- * Change theme color with the bottom-right color swatch circle, swap Left/Right sides,
+ * Tap the bottom-right color swatch circle to open the iPhone Colors sheet, swap Left/Right sides,
  * or swipe either half vertically to switch clock style / info card, then tap "完成".
  */
 @Composable
@@ -644,17 +754,10 @@ private fun StandBySplitCustomizerView(
     onCycleClock: (Int) -> Unit,
     onCycleInfo: (Int) -> Unit,
     onSwapSides: () -> Unit,
-    onCycleTheme: () -> Unit,
+    onSelectTheme: (ClockTheme) -> Unit,
     onDone: () -> Unit
 ) {
-    val swatchColor = when (settings.clockTheme) {
-        ClockTheme.OCEAN_BLUE -> Color(0xFF6CA8FA)
-        ClockTheme.MINT_GREEN -> Color(0xFF87E59D)
-        ClockTheme.WARM_AMBER -> Color(0xFFFF9F0A)
-        ClockTheme.NEON_ROSE -> Color(0xFFFF7EB6)
-        ClockTheme.CLASSIC_WHITE -> Color(0xFFFFFFFF)
-        ClockTheme.NIGHT_RED -> Color(0xFFFF453A)
-    }
+    var showColorBar by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -762,32 +865,43 @@ private fun StandBySplitCustomizerView(
                     }
                 }
 
-                // Bottom-right Color Swatch Circle button
+                // Bottom-right Color Swatch Circle button (opens iPhone bottom Colors bar!)
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(8.dp)
-                        .size(34.dp)
+                        .size(36.dp)
                         .clip(CircleShape)
                         .background(Color(0xCC636366))
-                        .clickable(onClick = onCycleTheme),
+                        .clickable { showColorBar = !showColorBar },
                     contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(20.dp)
-                            .clip(CircleShape)
-                            .background(swatchColor)
-                    )
+                    ThemeSwatchCircle(theme = settings.clockTheme, sizeDp = 22)
                 }
             }
 
             Spacer(modifier = Modifier.height(10.dp))
             Text(
-                text = "${settings.splitClockStyle.label} + ${settings.splitInfoWidget.label}  ·  ${settings.clockTheme.label}（點圓圈換色）",
+                text = "${settings.splitClockStyle.label} + ${settings.splitInfoWidget.label}  ·  ${settings.clockTheme.label}（點圓圈選顏色）",
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
                 color = Color(0xCCFFFFFF)
+            )
+        }
+
+        // iPhone-style bottom "顏色" swatch sheet
+        AnimatedVisibility(
+            visible = showColorBar,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 4.dp)
+        ) {
+            StandByColorPickerBar(
+                selectedTheme = settings.clockTheme,
+                onSelectTheme = onSelectTheme,
+                onClose = { showColorBar = false }
             )
         }
     }

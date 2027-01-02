@@ -60,6 +60,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import android.app.TimePickerDialog
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -84,6 +86,7 @@ import com.deskhub.app.sensor.LightReading
 import com.deskhub.app.ui.desk.FullScreenStandByClock
 import com.deskhub.app.ui.desk.SplitClockPane
 import com.deskhub.app.ui.desk.SplitInfoPane
+import com.deskhub.app.ui.desk.ThemeSwatchCircle
 import com.deskhub.app.ui.theme.DeskColors
 import com.deskhub.app.weather.WeatherState
 import kotlin.math.roundToInt
@@ -469,52 +472,39 @@ private fun DisplayAndLayoutSection(
         }
 
         Spacer(modifier = Modifier.height(10.dp))
-        // 6 Color Theme Swatches
-        Text("主題配色", fontSize = 13.sp, color = DeskColors.TextSecondary)
-        Spacer(modifier = Modifier.height(6.dp))
+        // iPhone-style Color Swatches (Single-tone & Dual-tone split circles!)
+        Text("主題配色（${settings.clockTheme.label}）", fontSize = 13.sp, color = DeskColors.TextSecondary)
+        Spacer(modifier = Modifier.height(8.dp))
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             ClockTheme.entries.forEach { theme ->
                 val selected = theme == settings.clockTheme
-                val dotColor = when (theme) {
-                    ClockTheme.OCEAN_BLUE -> Color(0xFF5AC8FA)
-                    ClockTheme.MINT_GREEN -> Color(0xFF87E59D)
-                    ClockTheme.WARM_AMBER -> Color(0xFFFF9F0A)
-                    ClockTheme.NEON_ROSE -> Color(0xFFBF5AF2)
-                    ClockTheme.CLASSIC_WHITE -> Color(0xFFF1F5F9)
-                    ClockTheme.NIGHT_RED -> Color(0xFFFF453A)
-                }
-                Row(
+                Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(if (selected) Color(0xFF1D3B60) else Color(0xFF182030))
-                        .border(
-                            1.dp,
-                            if (selected) DeskColors.AccentBlue else DeskColors.DividerSubtle,
-                            RoundedCornerShape(50)
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .then(
+                            if (selected) Modifier.border(2.5.dp, DeskColors.AccentBlue, CircleShape)
+                            else Modifier.border(1.dp, DeskColors.DividerSubtle, CircleShape)
                         )
                         .clickable { onUpdate { it.copy(clockTheme = theme) } }
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(4.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(dotColor))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = theme.label,
-                        fontSize = 12.sp,
-                        color = if (selected) DeskColors.TextPrimary else DeskColors.TextSecondary
-                    )
+                    ThemeSwatchCircle(theme = theme, sizeDp = 28)
                 }
             }
         }
     }
 
-    // 2. Simplified Screen, Light-Off Sleep & Display Toggles (no complex lux sliders!)
-    SettingsCard(title = "螢幕常亮與關燈息屏") {
+    // 2. Simplified Screen, Light-Off Sleep & Scheduled Auto-Off / Auto-On
+    val context = LocalContext.current
+    SettingsCard(title = "螢幕常亮、關燈息屏與定時開關") {
         ToggleRow(
             "橫屏時保持螢幕常亮",
             "手機橫放桌面不休眠，拿直時自動恢復系統鎖屏",
@@ -527,6 +517,81 @@ private fun DisplayAndLayoutSection(
                 if (light.hasSensor && light.lux >= 0f) "（目前光線 ${"%.0f".format(light.lux)} Lux）" else "",
             settings.darkRoomSleepEnabled
         ) { v -> onUpdate { it.copy(darkRoomSleepEnabled = v) } }
+
+        ToggleRow(
+            "定時自動關閉 / 自動開啟",
+            "在設定的時段自動全黑休眠，時間一到自動亮起（不需光線感應器也能運作）",
+            settings.scheduleSleepEnabled
+        ) { v -> onUpdate { it.copy(scheduleSleepEnabled = v) } }
+
+        if (settings.scheduleSleepEnabled) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFF0E1624))
+                        .border(1.dp, DeskColors.DividerSubtle, RoundedCornerShape(14.dp))
+                        .clickable {
+                            TimePickerDialog(
+                                context,
+                                { _, h, m ->
+                                    onUpdate { it.copy(scheduleSleepHour = h, scheduleSleepMinute = m) }
+                                },
+                                settings.scheduleSleepHour,
+                                settings.scheduleSleepMinute,
+                                true
+                            ).show()
+                        }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text("自動關閉時間", fontSize = 11.sp, color = DeskColors.TextSecondary)
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "%02d:%02d".format(settings.scheduleSleepHour, settings.scheduleSleepMinute),
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = DeskColors.WarnAmber
+                    )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFF0E1624))
+                        .border(1.dp, DeskColors.DividerSubtle, RoundedCornerShape(14.dp))
+                        .clickable {
+                            TimePickerDialog(
+                                context,
+                                { _, h, m ->
+                                    onUpdate { it.copy(scheduleWakeHour = h, scheduleWakeMinute = m) }
+                                },
+                                settings.scheduleWakeHour,
+                                settings.scheduleWakeMinute,
+                                true
+                            ).show()
+                        }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text("自動開啟時間", fontSize = 11.sp, color = DeskColors.TextSecondary)
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "%02d:%02d".format(settings.scheduleWakeHour, settings.scheduleWakeMinute),
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = DeskColors.SafeGreen
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+        }
 
         ToggleRow(
             "夜間微光暗紅模式",

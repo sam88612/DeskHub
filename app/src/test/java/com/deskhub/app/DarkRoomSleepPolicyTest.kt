@@ -1,6 +1,7 @@
 package com.deskhub.app
 
 import com.deskhub.app.sensor.DarkRoomSleepPolicy
+import com.deskhub.app.sensor.isWithinScheduledSleepWindow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -64,5 +65,48 @@ class DarkRoomSleepPolicyTest {
         val afterGrace = policy.evaluate(true, 0f, 3f, 12f, 10, true, 41_000L)
         assertFalse(afterGrace.isDarkSleeping)
         assertEquals(10, afterGrace.pendingCountdownSeconds)
+    }
+
+    @Test
+    fun scheduledSleepSupportsOvernightAndDaytimeWindows() {
+        // Overnight 23:00 -> 07:00
+        assertTrue(isWithinScheduledSleepWindow(23, 0, 23, 0, 7, 0))
+        assertTrue(isWithinScheduledSleepWindow(2, 30, 23, 0, 7, 0))
+        assertFalse(isWithinScheduledSleepWindow(7, 0, 23, 0, 7, 0))
+        assertFalse(isWithinScheduledSleepWindow(14, 0, 23, 0, 7, 0))
+
+        // Daytime 09:30 -> 17:30
+        assertTrue(isWithinScheduledSleepWindow(12, 0, 9, 30, 17, 30))
+        assertFalse(isWithinScheduledSleepWindow(17, 30, 9, 30, 17, 30))
+
+        // Policy auto-sleeps during scheduled window even when lux sensor is disabled, and wakes on tap
+        val policy = DarkRoomSleepPolicy()
+        val asleep = policy.evaluate(
+            enabled = false, lux = -1f, darkThresholdLux = 3f, wakeThresholdLux = 12f,
+            darkDelaySeconds = 10, wakeOnLightReturn = true, nowMs = 1_000L,
+            scheduleEnabled = true, nowHour = 23, nowMinute = 15,
+            sleepHour = 23, sleepMinute = 0, wakeHour = 7, wakeMinute = 0
+        )
+        assertTrue(asleep.isDarkSleeping)
+        assertTrue(asleep.isScheduledSleeping)
+
+        policy.wakeTemporarily(nowMs = 2_000L, graceSeconds = 30)
+        val peeking = policy.evaluate(
+            enabled = false, lux = -1f, darkThresholdLux = 3f, wakeThresholdLux = 12f,
+            darkDelaySeconds = 10, wakeOnLightReturn = true, nowMs = 10_000L,
+            scheduleEnabled = true, nowHour = 23, nowMinute = 15,
+            sleepHour = 23, sleepMinute = 0, wakeHour = 7, wakeMinute = 0
+        )
+        assertFalse(peeking.isDarkSleeping)
+
+        // Automatically wakes at 07:00
+        val autoWoke = policy.evaluate(
+            enabled = false, lux = -1f, darkThresholdLux = 3f, wakeThresholdLux = 12f,
+            darkDelaySeconds = 10, wakeOnLightReturn = true, nowMs = 50_000L,
+            scheduleEnabled = true, nowHour = 7, nowMinute = 0,
+            sleepHour = 23, sleepMinute = 0, wakeHour = 7, wakeMinute = 0
+        )
+        assertFalse(autoWoke.isDarkSleeping)
+        assertFalse(autoWoke.isScheduledSleeping)
     }
 }
