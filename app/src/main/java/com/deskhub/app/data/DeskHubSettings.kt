@@ -138,7 +138,17 @@ data class DeskHubSettings(
     val keepScreenOnInLandscape: Boolean = true,
     val keepScreenOnAlways: Boolean = false,
     val forceLandscape: Boolean = false,
+
+    // OLED Brightness & 5-Layer Anti-Burn-In Protection (protective defaults ON)
+    val standbyBrightness: Float = 0.25f,
+    val extraOledDimPercent: Int = 25,
+    val autoDimByAmbientLight: Boolean = true,
     val oledBurnInProtection: Boolean = true,
+    val oledAutoSwapSplitEnabled: Boolean = true,
+    val oledAutoCycleClockStyle: Boolean = false,
+    val oledRotateIntervalMinutes: Int = 15,
+    val oledPeriodicRestEnabled: Boolean = true,
+
     val photoFrameEnabled: Boolean = false,
     val slideshowIntervalSec: Int = 15,
     val photoOverlayClock: Boolean = true,

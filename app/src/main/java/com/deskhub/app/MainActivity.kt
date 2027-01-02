@@ -30,7 +30,9 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.deskhub.app.battery.BatterySettingsHelper
 import com.deskhub.app.data.DarkSleepMode
 import com.deskhub.app.photos.PhotoOrigin
+import com.deskhub.app.sensor.OledProtectionPolicy
 import com.deskhub.app.ui.desk.DeskScreen
+import com.deskhub.app.ui.desk.OledPixelRefresherOverlay
 import com.deskhub.app.ui.settings.SettingsScreen
 import com.deskhub.app.ui.theme.DeskHubTheme
 
@@ -119,17 +121,22 @@ class MainActivity : ComponentActivity() {
                 val weather by viewModel.weatherState.collectAsState()
 
                 var showSettings by remember { mutableStateOf(false) }
+                var showPixelRefresher by remember { mutableStateOf(false) }
 
-                BackHandler(enabled = showSettings) {
+                BackHandler(enabled = showPixelRefresher) {
+                    showPixelRefresher = false
+                }
+
+                BackHandler(enabled = !showPixelRefresher && showSettings) {
                     showSettings = false
                 }
 
-                BackHandler(enabled = !showSettings && geminiUi.visible) {
+                BackHandler(enabled = !showPixelRefresher && !showSettings && geminiUi.visible) {
                     viewModel.closeGeminiOverlay()
                 }
 
-                LaunchedEffect(showSettings) {
-                    if (showSettings) {
+                LaunchedEffect(showSettings, showPixelRefresher) {
+                    if (showSettings && !showPixelRefresher) {
                         showSystemBars()
                     } else {
                         enableImmersiveFullscreen()
@@ -160,7 +167,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // Manage Keep-Screen-On (Landscape / Always) + Dark-Room System Sleep + Thermal Dim/Sleep
+                // Manage Keep-Screen-On (Landscape / Always) + Dark-Room System Sleep + Thermal Dim/Sleep + OLED Brightness
                 val systemSleepActive =
                     (darkRoom.isDarkSleeping && settings.sleepMode == DarkSleepMode.SYSTEM_SCREEN_OFF) ||
                         (thermal.shouldThermalSleep && settings.sleepMode == DarkSleepMode.SYSTEM_SCREEN_OFF)
@@ -169,10 +176,20 @@ class MainActivity : ComponentActivity() {
                     (darkRoom.isDarkSleeping && settings.sleepMode == DarkSleepMode.OLED_BLACKOUT) ||
                         thermal.shouldThermalSleep
 
-                val keepScreenOn = !systemSleepActive &&
-                    ((settings.keepScreenOnInLandscape && isLandscape) || settings.keepScreenOnAlways)
+                val keepScreenOn = showPixelRefresher || (!systemSleepActive &&
+                    ((settings.keepScreenOnInLandscape && isLandscape) || settings.keepScreenOnAlways))
 
-                LaunchedEffect(keepScreenOn, blackoutDimActive, thermal.shouldDimScreen) {
+                val targetWindowBrightness = OledProtectionPolicy.computeWindowBrightness(
+                    standbyBrightness = settings.standbyBrightness,
+                    autoDimByAmbientLight = settings.autoDimByAmbientLight,
+                    light = light,
+                    isSettingsOpen = showSettings && !showPixelRefresher,
+                    isPixelRefresherOpen = showPixelRefresher,
+                    isBlackoutOrSleep = blackoutDimActive || systemSleepActive,
+                    isThermalDim = thermal.shouldDimScreen
+                )
+
+                LaunchedEffect(keepScreenOn, targetWindowBrightness) {
                     if (keepScreenOn) {
                         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     } else {
@@ -180,11 +197,7 @@ class MainActivity : ComponentActivity() {
                     }
 
                     val lp = window.attributes
-                    lp.screenBrightness = when {
-                        blackoutDimActive || systemSleepActive -> 0.01f
-                        thermal.shouldDimScreen -> 0.15f
-                        else -> WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-                    }
+                    lp.screenBrightness = targetWindowBrightness
                     window.attributes = lp
                 }
 
@@ -197,7 +210,12 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                if (showSettings) {
+                if (showPixelRefresher) {
+                    OledPixelRefresherOverlay(
+                        durationSeconds = 180,
+                        onFinish = { showPixelRefresher = false }
+                    )
+                } else if (showSettings) {
                     SettingsScreen(
                         settings = settings,
                         battery = battery,
@@ -209,6 +227,7 @@ class MainActivity : ComponentActivity() {
                         webhookLogs = webhookLogs,
                         updateUi = updateUi,
                         onUpdateSettings = { viewModel.updateSettings(it) },
+                        onStartPixelRefresher = { showPixelRefresher = true },
                         onRequestLocationWeather = {
                             if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION)
                                 == PackageManager.PERMISSION_GRANTED
