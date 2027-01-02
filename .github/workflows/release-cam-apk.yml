@@ -1,0 +1,79 @@
+name: Build & Release DeskHub Cam APK
+
+on:
+  push:
+    branches:
+      - camera-edition
+    paths-ignore:
+      - 'README.md'
+      - 'cam-web/**'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release-cam:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 5
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Compute auto version and release notes
+        id: ver
+        run: |
+          VERSION_CODE=$((200 + GITHUB_RUN_NUMBER))
+          VERSION_NAME="1.0.${GITHUB_RUN_NUMBER}"
+          echo "code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "tag=cam-v${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          git log -1 --pretty=format:"%s%n%n%b" > release_notes.txt
+          if [ ! -s release_notes.txt ]; then
+            echo "DeskHub Cam 遠端監視器版本更新。" > release_notes.txt
+          fi
+
+      - name: Run unit tests and build DeskHub Cam APK
+        run: |
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest assembleDebug \
+            -PappVersionCode=${{ steps.ver.outputs.code }} \
+            -PappVersionName=${{ steps.ver.outputs.name }} \
+            --no-daemon
+
+      - name: Prepare DeskHub Cam APK artifact
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk DeskHub-Cam-latest.apk
+          cp app/build/outputs/apk/debug/app-debug.apk "DeskHub-Cam-${{ steps.ver.outputs.tag }}.apk"
+
+      - name: Publish Versioned DeskHub Cam Release (keep main latest untouched)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: DeskHub Cam ${{ steps.ver.outputs.tag }}
+          body_path: release_notes.txt
+          make_latest: false
+          files: |
+            DeskHub-Cam-latest.apk
+            DeskHub-Cam-${{ steps.ver.outputs.tag }}.apk
+
+      - name: Update Rolling DeskHub Cam Download Tag
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: cam-latest
+          name: DeskHub Cam (Latest)
+          body_path: release_notes.txt
+          make_latest: false
+          files: |
+            DeskHub-Cam-latest.apk

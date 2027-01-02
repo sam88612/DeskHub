@@ -28,6 +28,9 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.deskhub.app.battery.BatterySettingsHelper
+import com.deskhub.app.camera.CamCloudConfig
+import com.deskhub.app.camera.CamMonitorScreen
+import com.deskhub.app.camera.CamMonitorViewModel
 import com.deskhub.app.data.DarkSleepMode
 import com.deskhub.app.photos.PhotoOrigin
 import com.deskhub.app.ui.desk.DeskScreen
@@ -37,6 +40,7 @@ import com.deskhub.app.ui.theme.DeskHubTheme
 class MainActivity : ComponentActivity() {
 
     private val viewModel: DeskHubViewModel by viewModels()
+    private val camViewModel: CamMonitorViewModel by viewModels()
 
     private val pickMultiplePhotosLauncher = registerForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(maxItems = 50)
@@ -96,6 +100,16 @@ class MainActivity : ComponentActivity() {
         viewModel.refreshWeather()
     }
 
+    private val cameraMonitorPermissionsLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        if (result[Manifest.permission.CAMERA] == true) {
+            camViewModel.startCameraHost()
+        } else {
+            viewModel.showBanner("需要相機權限才能啟動遠端監視器")
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableImmersiveFullscreen()
@@ -117,19 +131,26 @@ class MainActivity : ComponentActivity() {
                 val webhookLogs by viewModel.webhookLogs.collectAsState()
                 val updateUi by viewModel.updateUi.collectAsState()
                 val weather by viewModel.weatherState.collectAsState()
+                val camUi by camViewModel.uiState.collectAsState()
+                val camHostRuntime by camViewModel.hostRuntime.collectAsState()
 
                 var showSettings by remember { mutableStateOf(false) }
+                var showCameraMonitor by remember { mutableStateOf(false) }
 
                 BackHandler(enabled = showSettings) {
                     showSettings = false
                 }
 
-                BackHandler(enabled = !showSettings && geminiUi.visible) {
+                BackHandler(enabled = !showSettings && showCameraMonitor) {
+                    showCameraMonitor = false
+                }
+
+                BackHandler(enabled = !showSettings && !showCameraMonitor && geminiUi.visible) {
                     viewModel.closeGeminiOverlay()
                 }
 
-                LaunchedEffect(showSettings) {
-                    if (showSettings) {
+                LaunchedEffect(showSettings, showCameraMonitor) {
+                    if (showSettings || showCameraMonitor) {
                         showSystemBars()
                     } else {
                         enableImmersiveFullscreen()
@@ -265,27 +286,58 @@ class MainActivity : ComponentActivity() {
                         onRetryInstallUpdate = { viewModel.retryInstallDownloadedApk() },
                         onOpenInstallPermissionSettings = { viewModel.openInstallPermissionSettings() },
                         onCopyApkLink = {
-                            val repo = settings.updateRepo.trim().ifBlank { "sam88612/DeskHub" }
-                            val url = "https://github.com/$repo/releases/latest/download/DeskHub-latest.apk"
+                            val url = CamCloudConfig.CAM_APK_DOWNLOAD_URL
                             val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                            cm.setPrimaryClip(android.content.ClipData.newPlainText("DeskHub APK", url))
-                            android.widget.Toast.makeText(this, "已複製 APK 下載連結，可直接貼給朋友！", android.widget.Toast.LENGTH_SHORT).show()
-                            viewModel.showBanner("已複製 APK 下載連結")
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText("DeskHub Cam APK", url))
+                            android.widget.Toast.makeText(this, "已複製 DeskHub Cam APK 下載連結！", android.widget.Toast.LENGTH_SHORT).show()
+                            viewModel.showBanner("已複製 DeskHub Cam APK 下載連結")
                         },
                         onShareApp = {
-                            val repo = settings.updateRepo.trim().ifBlank { "sam88612/DeskHub" }
-                            val url = "https://github.com/$repo/releases/latest/download/DeskHub-latest.apk"
+                            val url = CamCloudConfig.CAM_APK_DOWNLOAD_URL
                             val sendIntent = Intent(Intent.ACTION_SEND).apply {
                                 type = "text/plain"
-                                putExtra(Intent.EXTRA_SUBJECT, "DeskHub — 舊手機變身 iPhone StandBy 桌面時鐘")
-                                putExtra(Intent.EXTRA_TEXT, "推薦你這個把舊安卓手機變成 iPhone 待機時鐘的 App（DeskHub），點連結直接下載最新版 APK：\n$url")
+                                putExtra(Intent.EXTRA_SUBJECT, "DeskHub Cam — 舊手機變身桌面時鐘 + 遠端安全監視器")
+                                putExtra(Intent.EXTRA_TEXT, "推薦你 DeskHub Cam（舊手機變身待機時鐘 + 跨網路遠端監視器），點連結直接下載最新版 APK：\n$url")
                             }
-                            startActivity(Intent.createChooser(sendIntent, "分享 DeskHub 給朋友"))
+                            startActivity(Intent.createChooser(sendIntent, "分享 DeskHub Cam 給朋友"))
                         },
                         onBack = {
                             showSettings = false
                             enableImmersiveFullscreen()
                         }
+                    )
+                } else if (showCameraMonitor) {
+                    CamMonitorScreen(
+                        uiState = camUi,
+                        hostRuntime = camHostRuntime,
+                        onBack = {
+                            showCameraMonitor = false
+                            enableImmersiveFullscreen()
+                        },
+                        onSignInGoogle = { openCustomTab(CamCloudConfig.APP_AUTH_BRIDGE_URL) },
+                        onSignOut = { camViewModel.signOut() },
+                        onSelectRole = { camViewModel.setRole(it) },
+                        onUpdateDeviceName = { camViewModel.updateDeviceName(it) },
+                        onStartCameraHost = { requestCameraPermissionsAndStart() },
+                        onStopCameraHost = { camViewModel.stopCameraHost() },
+                        onLocalTakePhoto = { camViewModel.localTakePhoto() },
+                        onLocalToggleRecord = { camViewModel.localToggleRecord() },
+                        onLocalSwitchCamera = { camViewModel.localSwitchCamera() },
+                        onLocalToggleTorch = { camViewModel.localToggleTorch() },
+                        onViewerVisibleChanged = { camViewModel.onViewerScreenVisible(it) },
+                        onRefreshDevices = { camViewModel.refreshDevices() },
+                        onSelectDevice = { camViewModel.selectDevice(it) },
+                        onSendRemoteCommand = { action, label -> camViewModel.sendRemoteCommand(action, label) },
+                        onSaveCapture = { camViewModel.saveCapturePhotoToGallery(it) },
+                        onDeleteCapture = { camViewModel.deleteCapture(it) },
+                        onDeleteDevice = { camViewModel.deleteDevice(it) },
+                        onOpenWebViewer = { openCustomTab(CamCloudConfig.WEB_VIEWER_URL) },
+                        onCopyWebViewerUrl = {
+                            val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText("DeskHub Cam 網頁台", CamCloudConfig.WEB_VIEWER_URL))
+                            android.widget.Toast.makeText(this, "已複製網頁遙控台網址！", android.widget.Toast.LENGTH_SHORT).show()
+                        },
+                        onClearToast = { camViewModel.clearToast() }
                     )
                 } else {
                     DeskScreen(
@@ -328,7 +380,9 @@ class MainActivity : ComponentActivity() {
                         onSendGeminiText = { viewModel.sendGeminiPrompt(it) },
                         onDismissGemini = { viewModel.closeGeminiOverlay() },
                         onWakeFromSleep = { viewModel.wakeScreenTemporarily() },
-                        onOpenSettings = { showSettings = true }
+                        onOpenSettings = { showSettings = true },
+                        cameraMonitorActive = camHostRuntime.running,
+                        onOpenCameraMonitor = { showCameraMonitor = true }
                     )
                 }
 
@@ -355,8 +409,32 @@ class MainActivity : ComponentActivity() {
         if (hasFocus) enableImmersiveFullscreen()
     }
 
+    private fun requestCameraPermissionsAndStart() {
+        val needed = buildList {
+            if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA)
+                != PackageManager.PERMISSION_GRANTED
+            ) add(Manifest.permission.CAMERA)
+            if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED
+            ) add(Manifest.permission.RECORD_AUDIO)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED
+            ) add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        if (needed.isEmpty()) {
+            camViewModel.startCameraHost()
+        } else {
+            cameraMonitorPermissionsLauncher.launch(needed.toTypedArray())
+        }
+    }
+
     private fun handleIntentForOAuth(intent: Intent?) {
         val data: Uri = intent?.data ?: return
+        if (data.scheme == "deskhubcam") {
+            camViewModel.handleAuthRedirect(data)
+            return
+        }
         if (data.scheme == "com.deskhub.app" || data.scheme == "deskhub") {
             viewModel.handleOAuthRedirect(data)
         }

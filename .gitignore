@@ -9,3 +9,6 @@
 .externalNativeBuild/
 .cxx/
 *.log
+cam-web/node_modules/
+cam-web/dist/
+

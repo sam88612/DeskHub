@@ -1,0 +1,155 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Private owner record for a DeskHub Cam user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID.",
+          "maxLength": 128
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Optional display name.",
+          "maxLength": 100
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last profile sync timestamp."
+        }
+      },
+      "required": ["uid", "updatedAt"]
+    },
+    "CameraDevice": {
+      "title": "Camera Device",
+      "description": "An old Android phone registered as a remote camera monitor under a user account.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "deviceId": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "name": { "type": "string", "maxLength": 80 },
+        "model": { "type": "string", "maxLength": 80 },
+        "online": { "type": "boolean" },
+        "isStreaming": { "type": "boolean" },
+        "isRecording": { "type": "boolean" },
+        "lensFacing": { "type": "string", "enum": ["back", "front"] },
+        "torchOn": { "type": "boolean" },
+        "batteryPercent": { "type": "integer", "minimum": -1, "maximum": 100 },
+        "batteryTempC": { "type": "number", "minimum": -20, "maximum": 100 },
+        "recordingDurationSec": { "type": "integer", "minimum": 0, "maximum": 86400 },
+        "lastError": { "type": "string", "maxLength": 300 },
+        "lastSeenAt": { "type": "string", "format": "date-time" },
+        "viewerActiveUntil": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "deviceId",
+        "name",
+        "model",
+        "online",
+        "isStreaming",
+        "isRecording",
+        "lensFacing",
+        "torchOn",
+        "batteryPercent",
+        "batteryTempC",
+        "recordingDurationSec",
+        "lastSeenAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LiveFrame": {
+      "title": "Live Frame",
+      "description": "Latest compressed JPEG frame streamed by the camera device while a viewer is active.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "deviceId": { "type": "string", "maxLength": 80 },
+        "frameBase64": { "type": "string", "maxLength": 450000 },
+        "seq": { "type": "integer", "minimum": 0 },
+        "width": { "type": "integer", "minimum": 1, "maximum": 4096 },
+        "height": { "type": "integer", "minimum": 1, "maximum": 4096 },
+        "lensFacing": { "type": "string", "enum": ["back", "front"] },
+        "isRecording": { "type": "boolean" },
+        "torchOn": { "type": "boolean" },
+        "capturedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "deviceId",
+        "frameBase64",
+        "seq",
+        "width",
+        "height",
+        "lensFacing",
+        "isRecording",
+        "torchOn",
+        "capturedAt"
+      ]
+    },
+    "RemoteCommand": {
+      "title": "Remote Command",
+      "description": "Command sent from the viewer phone to control the camera phone.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "deviceId": { "type": "string", "maxLength": 80 },
+        "action": {
+          "type": "string",
+          "enum": ["TAKE_PHOTO", "START_RECORD", "STOP_RECORD", "SWITCH_CAMERA", "TOGGLE_TORCH", "REQUEST_FRAME"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "done", "failed"]
+        },
+        "resultMessage": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "executedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "deviceId", "action", "status", "createdAt"]
+    },
+    "MediaCapture": {
+      "title": "Media Capture",
+      "description": "Record of a remotely captured photo (with preview image) or recorded video saved on the camera phone.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "deviceId": { "type": "string", "maxLength": 80 },
+        "type": { "type": "string", "enum": ["photo", "video"] },
+        "thumbnailBase64": { "type": "string", "maxLength": 600000 },
+        "localPath": { "type": "string", "maxLength": 300 },
+        "durationSec": { "type": "integer", "minimum": 0, "maximum": 86400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "deviceId", "type", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "UserProfile",
+      "description": "Owner-only user root profile."
+    },
+    "/users/{userId}/devices/{deviceId}": {
+      "schema": "CameraDevice",
+      "description": "Registered camera monitor devices owned by the user."
+    },
+    "/users/{userId}/devices/{deviceId}/live/{frameSlot}": {
+      "schema": "LiveFrame",
+      "description": "Live JPEG stream slot (doc ID 'current') updated while viewer is active."
+    },
+    "/users/{userId}/devices/{deviceId}/commands/{commandId}": {
+      "schema": "RemoteCommand",
+      "description": "Remote control commands sent by viewer devices."
+    },
+    "/users/{userId}/devices/{deviceId}/captures/{captureId}": {
+      "schema": "MediaCapture",
+      "description": "Captured photos and video recording entries."
+    }
+  }
+}

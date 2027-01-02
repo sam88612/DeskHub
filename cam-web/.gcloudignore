@@ -1,0 +1,11 @@
+.git/
+.gitignore
+.env*
+/src/
+/vite.config.js
+/index.html
+*.map
+*.tsbuildinfo
+node_modules/
+.cache/
+coverage/

@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Thermostat
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -108,7 +109,9 @@ fun DeskScreen(
     onSendGeminiText: (String) -> Unit,
     onDismissGemini: () -> Unit,
     onWakeFromSleep: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    cameraMonitorActive: Boolean = false,
+    onOpenCameraMonitor: (() -> Unit)? = null
 ) {
     var showControls by remember { mutableStateOf(true) }
     var clockEditMode by remember { mutableStateOf(false) }
@@ -362,6 +365,13 @@ fun DeskScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                if (cameraMonitorActive) {
+                    StatusPill(
+                        text = "● CAM 監視中",
+                        bg = Color(0xCC112A22),
+                        fg = Color(0xFF34D399)
+                    )
+                }
                 if (darkRoom.pendingCountdownSeconds != null) {
                     StatusPill(
                         text = "房間變暗 · ${darkRoom.pendingCountdownSeconds}s 息屏",
@@ -443,6 +453,15 @@ fun DeskScreen(
                     selected = settings.displayMode != DisplayMode.SPLIT,
                     onClick = { onSwitchMode(DisplayMode.CLOCK) }
                 )
+                if (onOpenCameraMonitor != null) {
+                    DockModeButton(
+                        icon = Icons.Rounded.Videocam,
+                        label = "監視器",
+                        showLabel = isLandscape,
+                        selected = cameraMonitorActive,
+                        onClick = onOpenCameraMonitor
+                    )
+                }
 
                 DockIconButton(
                     icon = Icons.Rounded.Settings,

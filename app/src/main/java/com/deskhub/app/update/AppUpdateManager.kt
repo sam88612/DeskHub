@@ -64,8 +64,14 @@ class AppUpdateManager(
             val cleanRepo = repo.trim().removePrefix("https://github.com/").trim('/')
             require(cleanRepo.contains("/")) { "仓库格式应为 owner/repo，例如 sam88612/DeskHub" }
 
+            val isCamEdition = BuildConfig.APPLICATION_ID.endsWith(".cam")
+            val endpoint = if (isCamEdition) {
+                "https://api.github.com/repos/$cleanRepo/releases?per_page=25"
+            } else {
+                "https://api.github.com/repos/$cleanRepo/releases/latest"
+            }
             val request = Request.Builder()
-                .url("https://api.github.com/repos/$cleanRepo/releases/latest")
+                .url(endpoint)
                 .addHeader("Accept", "application/vnd.github+json")
                 .addHeader("User-Agent", "DeskHub-Android/${BuildConfig.VERSION_NAME}")
                 .build()
@@ -78,7 +84,13 @@ class AppUpdateManager(
                 if (!resp.isSuccessful) {
                     error("检查更新失败 (HTTP ${resp.code})")
                 }
-                val dto = json.decodeFromString<GitHubReleaseDto>(raw)
+                val dto = if (isCamEdition) {
+                    val list = json.decodeFromString<List<GitHubReleaseDto>>(raw)
+                    list.firstOrNull { it.tagName.startsWith("cam-v", ignoreCase = true) }
+                        ?: error("尚未找到 DeskHub Cam (cam-v*) 版本")
+                } else {
+                    json.decodeFromString<GitHubReleaseDto>(raw)
+                }
                 val apkAsset = dto.assets.firstOrNull { it.name.endsWith(".apk", ignoreCase = true) }
                     ?: error("最新 Release (${dto.tagName}) 中未找到 APK 附件")
 
@@ -184,7 +196,11 @@ class AppUpdateManager(
 
     companion object {
         internal fun normalizeVersion(raw: String): String {
-            return raw.trim().removePrefix("v").removePrefix("V")
+            return raw.trim()
+                .removePrefix("cam-")
+                .removePrefix("CAM-")
+                .removePrefix("v")
+                .removePrefix("V")
         }
 
         /**

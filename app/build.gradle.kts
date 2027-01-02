@@ -10,7 +10,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.deskhub.app"
+        applicationId = "com.deskhub.app.cam"
         minSdk = 26
         targetSdk = 35
         val propVersionCode = (project.findProperty("appVersionCode") as? String)?.toIntOrNull() ?: 1
@@ -77,10 +77,24 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.6")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.6")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.6")
+    implementation("androidx.lifecycle:lifecycle-service:2.8.6")
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.browser:browser:1.8.0")
     implementation("androidx.datastore:datastore-preferences:1.1.1")
     implementation("androidx.documentfile:documentfile:1.0.1")
+
+    val cameraXVersion = "1.4.0"
+    listOf(
+        "androidx.camera:camera-core:$cameraXVersion",
+        "androidx.camera:camera-camera2:$cameraXVersion",
+        "androidx.camera:camera-lifecycle:$cameraXVersion",
+        "androidx.camera:camera-video:$cameraXVersion",
+        "androidx.camera:camera-view:$cameraXVersion"
+    ).forEach { dep ->
+        implementation(dep) {
+            exclude(group = "com.google.auto.value", module = "auto-value-annotations")
+        }
+    }
 
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
